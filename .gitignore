@@ -1,0 +1,18 @@
+# Build outputs (rebuild with build.ps1 / build.sh)
+build/
+*.apk
+*.apk.idsig
+
+# Runtime verification screenshots
+shots/
+
+# Local IDE and tool caches
+.idea/
+.gradle/
+__pycache__/
+*.pyc
+*.log
+*.swp
+*.tmp
+.DS_Store
+

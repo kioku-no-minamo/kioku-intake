@@ -1,0 +1,4 @@
+[submodule "shared"]
+	path = shared
+	url = https://github.com/kioku-no-minamo/kioku-design.git
+	branch = main
