@@ -1,0 +1,66 @@
+# kioku-intake · 架构
+
+## 技术基线
+
+- 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
+- 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
+- `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.1.0`。
+- 无 `INTERNET` 权限、无第三方运行库、`allowBackup=false`。
+
+## 源码地图
+
+| 文件 | 责任 |
+| --- | --- |
+| `IntakeDomain.kt` | 纯 Kotlin 模型 `Meal/Nutrition/Food/IntakeEntry/DailyPlan`、`IntakeRules`、`IntakeMath` |
+| `SeedFoods.kt` | 24 个内置食物的稳定 key、中文 fallback 与每份参考营养值 |
+| `L.kt` | 中 / 英文运行时文案与内置食物本地化；`COPY_STYLE` 约束 |
+| `IntakeStore.kt` | `SQLiteOpenHelper` 持久化、自定义食物 CRUD、摄入 upsert、计划、`IntakeSettings` |
+| `AppTheme.kt` | 共享 `ThemeResolver` 的 Android 桥；API 31+ 读取 system Dynamic Color |
+| `Motion.kt`、`SpringValue.kt` | 从 Ledger 适配的薄 Android 动效层；曲线/token 全部来自 `shared` |
+| `UiKit.kt` | `txt`（TypeRole）、字体回退链、形状/ripple/corner helpers、`BarView`、`ToggleView`、M3E 按钮 / chip / connected group / section header / full-round field |
+| `MainActivity.kt` | 单 Activity 宿主、屏幕状态、外观刷新、底部导航、FAB、页面弹簧入场、系统栏 insets |
+| `TodayPage.kt` | 今日主结论 hero、营养 progress、四餐分组与记录行、日期切换 |
+| `EditorPage.kt` | 新建/编辑摄入：餐次、可搜索食物列表、已选食物详情、份量步进/输入、实时 hero、保存/删除 |
+| `FoodsPage.kt` | 食物总数 hero、自定义食物列表（编辑/删除）、内置食物只读列表 |
+| `PlanPage.kt` | 每日能量 hero、三大营养素目标、计划编辑与就地校验 |
+| `SettingsPage.kt` | 当前外观 hero、7 个主题、颜色模式、Dynamic Color、AMOLED、语言、关于 |
+| `Dialogs.kt` | M3E `MdDialog`、通用错误映射、自定义食物表单、删除确认 |
+
+## 数据模型与 SQLite（schema 1）
+
+`kioku-intake.db`：
+
+- `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat)`：首次创建写入 24 条内置食物；内置 key 非空且只读；自定义 key 为 null。
+- `entries(id, epoch_day, meal, food_id, food_key, food_name, serving, quantity, unit_kcal, unit_protein, unit_carbs, unit_fat, created_at)`：`epoch_day` 为 `LocalDate.toEpochDay()`；`meal` 存稳定 key；每行保存**当时的单位营养与名称快照**。`IntakeEntry.total = unit × quantity`，不落库。
+- `plan(id=1, kcal, protein, carbs, fat)`：首次创建写入 `DailyPlan.DEFAULT = 2000/100/250/65`。
+
+写入约束：
+
+- 摄入份量 `IntakeRules.parseQuantity`：0.25–50，最多两位小数，折叠全角数字/句点/符号。
+- 自定义食物：name 1–60、serving 1–30 字符；kcal 0–5000；每个宏量 0–1000 g；kcal/宏量最多两位小数。
+- 计划：kcal 整数 1–20000；宏量 0–2000 g，最多一位小数。
+- `deleteCustomFood(id)` 只删 `built_in_key IS NULL` 的行，不级联删除摄入；因此快照保留。
+- 输入在领域层校验；UI 映射 `IntakeError` 为事实型本地化错误，不写入非法值。
+
+偏好单独存 `SharedPreferences("kioku-intake")`：`theme_preset`、`dynamic_color`（默认 true）、`color_mode`（默认 system）、`amoled_dark`（默认 false）、`language`（system/zh/en）。不进入摄入数据。
+
+## 界面与设计约束
+
+- 每屏（Today / Editor / Foods / Plan / Settings）恰好一个 `primaryContainer` hero；`tools/check_m3e.py` 静态计数。
+- 今日：hero 非对称 `[XXL, XXL, L, XXL]`；营养工具卡 `secondaryContainer` + `XLPlus 32`；餐次为 `surfaceContainerLow` + `XL 28`，内嵌 `surfaceContainerHigh` + `L 16` 分段行。
+- 计划：hero 能量目标；`tertiaryContainer` 宏量目标卡；计划编辑用 `surfaceContainerLow` 分组 + full-round fields。
+- 食物库：hero 总数；自定义 / 内置分组；内置行无点击反馈，自定义行可点编辑并带独立删除按钮。
+- 设置：hero 当前外观；主题 chip 选中 FULL + check + secondaryContainer；connected group 用于互斥颜色模式/语言；AMOLED 只经共享 `AppearanceRules/ThemeResolver` 生效。
+- 字体：`Font.of` 构建 Roboto → Noto Sans SC → Noto Sans JP fallback（API 29+ `CustomFallbackBuilder`）。`txt` 统一将字号吸附到 `TypeRole`，`heavy` 用共享 `emphasizedWeight()`。
+- 颜色：页面只使用 `c.*` 角色或对其 `withAlpha` / `mix`；不定义营养平行色板。框架常量只允许透明（UiKit 的 Toggle 混色也仅对传入的角色色做通道插值）。
+- 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
+- 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
+
+## 已知边界
+
+- 使用单 Activity 手写页面；没有 ViewModel / 状态恢复；进程被系统回收后重新进入默认 Today（数据仍持久化）。屏幕旋转 / 尺寸变化由 `configChanges` 避免重建。
+- 单日记录数未做分页 / 虚拟列表；v0.1 面向日常个位数到几十条记录。
+- 内建营养值为估算参考；不含个性化推荐或医疗承诺。
+- 计划为全局单份，不随日期变化。
+- 页面级滚动隐藏顶栏 / 容器变换转场未纳入 v0.1；已有页面淡入-through 弹簧、FAB/按钮/输入/dismiss 的 M3E 基础动效。

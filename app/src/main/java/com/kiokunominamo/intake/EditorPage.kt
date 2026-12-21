@@ -1,0 +1,430 @@
+package com.kiokunominamo.intake
+
+import android.graphics.Color
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.kiokunominamo.design.Shape
+import com.kiokunominamo.design.Size
+import com.kiokunominamo.design.Space
+import com.kiokunominamo.design.StateLayer
+import com.kiokunominamo.design.TypeRole
+import com.kiokunominamo.design.withAlpha
+
+internal fun MainActivity.buildEditorPage(): View {
+    val (scroll, col) = pageScroll()
+    val editing = editorEntryId != null
+
+    val topRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    topRow.addView(
+        iconButton(R.drawable.ic_back, L.t("a11y_back"), c.onSurface) {
+            screen = Screen.TODAY
+            render(true)
+        },
+        LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
+    )
+    topRow.addView(
+        txt(
+            L.t(if (editing) "edit_intake" else "new_intake"),
+            TypeRole.HeadlineSmall.size,
+            c.onSurface,
+            heavy = true
+        ),
+        LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
+    )
+    col.addView(topRow, margin(bottom = Space.m))
+
+    val food = editorFood
+    val previewState = Nutrition.ZERO
+    val hero = FrameLayout(this).apply {
+        background = roundBgCorners(
+            c.primaryContainer,
+            floatArrayOf(Shape.XXL, Shape.XXL, Shape.L, Shape.XXL)
+        )
+        clipToOutline = true
+        outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
+    val heroBody = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(Space.xl), dp(Space.l + Space.xs), dp(Space.xl), dp(Space.xl))
+    }
+    heroBody.addView(
+        txt(L.t("this_intake"), TypeRole.TitleMedium.size, c.onPrimaryContainer, heavy = true)
+    )
+    heroBody.addView(
+        txt(
+            if (food != null) L.foodName(food.builtInKey, food.name) else L.t("choose_food"),
+            TypeRole.BodyLarge.size,
+            c.onPrimaryContainer,
+            medium = true
+        ),
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+    )
+    val amountRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = true
+    }
+    val previewAmount = txt(
+        fmtKcal(previewState.kcal),
+        TypeRole.DisplayMedium.size,
+        c.onPrimaryContainer,
+        heavy = true
+    ).apply {
+        maxLines = 1
+        maxWidth = resources.displayMetrics.widthPixels - dp(
+            Space.xl * 2 + Space.xxl * 2 + Size.heroOrb + Space.m + Space.xl
+        )
+        setAutoSizeTextTypeUniformWithPresetSizes(
+            intArrayOf(TypeRole.HeadlineSmall.size.toInt(), TypeRole.DisplaySmall.size.toInt(), TypeRole.DisplayMedium.size.toInt()),
+            TypedValue.COMPLEX_UNIT_SP
+        )
+    }
+    amountRow.addView(previewAmount, LinearLayout.LayoutParams(WRAP, WRAP))
+    amountRow.addView(
+        txt(L.t("kcal_unit"), TypeRole.TitleMedium.size, c.onPrimaryContainer, heavy = true).apply {
+            setPadding(dp(Space.s), 0, 0, 0)
+        }
+    )
+    heroBody.addView(
+        amountRow,
+        LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            topMargin = dp(Space.s)
+            marginEnd = dp(Size.heroOrb + Space.m)
+        }
+    )
+    val previewMacros = txt(
+        "",
+        TypeRole.BodyMedium.size,
+        c.onPrimaryContainer,
+        medium = true
+    ).apply { visibility = if (food == null) View.GONE else View.VISIBLE }
+    heroBody.addView(
+        previewMacros,
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+    )
+    hero.addView(heroBody, FrameLayout.LayoutParams(MATCH, WRAP))
+    val orb = ImageView(this).apply {
+        setImageResource(R.drawable.brand_kioku_mark)
+        setColorFilter(c.onPrimaryContainer)
+        val p = dp(Space.l)
+        setPadding(p, p, p, p)
+        background = roundBg(withAlpha(c.onPrimaryContainer, 0.10f), Shape.FULL)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    hero.addView(
+        orb,
+        FrameLayout.LayoutParams(dp(Size.heroOrb), dp(Size.heroOrb), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(Space.l)
+            marginEnd = dp(Space.xl)
+        }
+    )
+    col.addView(hero, margin(bottom = Space.sectionGap))
+
+    fun refreshPreview() {
+        val activeFood = editorFood
+        val qty = IntakeRules.parseQuantity(editorQuantity)
+        val preview = if (activeFood != null && qty != null) activeFood.unit.scaled(qty) else Nutrition.ZERO
+        previewAmount.text = fmtKcal(preview.kcal)
+        previewMacros.text = if (activeFood == null) "" else {
+            L.t(
+                "per_serving_nutrients_format",
+                fmtGrams(preview.proteinG), fmtGrams(preview.carbsG), fmtGrams(preview.fatG)
+            )
+        }
+        previewMacros.visibility = if (activeFood == null) View.GONE else View.VISIBLE
+    }
+    refreshPreview()
+
+    // -------- Meal: connected button group --------
+    col.addView(m3SectionHeader(L.t("meal"), "", c), margin(bottom = Space.m))
+    col.addView(
+        m3ConnectedButtonGroup(
+            Meal.entries.map { L.mealLabel(it) },
+            Meal.entries.indexOf(editorMeal),
+            c
+        ) { picked ->
+            editorMeal = Meal.entries[picked]
+            render(false)
+        },
+        margin(bottom = Space.sectionGap)
+    )
+
+    // -------- Food selection / selected summary --------
+    col.addView(m3SectionHeader(L.t("food"), "", c), margin(bottom = Space.m))
+    if (food != null && !editorSelectingFood) {
+        val selectedCard = m3Card(c.secondaryContainer, Shape.XLPlus, Space.card + Space.xs)
+        val selectedHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        selectedHead.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_check_circle)
+                setColorFilter(c.onSecondaryContainer)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(Size.icon), dp(Size.icon))
+        )
+        selectedHead.addView(
+            txt(L.foodName(food.builtInKey, food.name), TypeRole.TitleMedium.size, c.onSecondaryContainer, heavy = true),
+            LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
+        )
+        selectedCard.addView(selectedHead)
+        selectedCard.addView(
+            txt(
+                L.t("per_serving_format", L.foodServing(food.builtInKey, food.serving)),
+                TypeRole.BodyMedium.size,
+                c.onSecondaryContainer,
+                medium = true
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+        )
+        selectedCard.addView(
+            txt(
+                L.t(
+                    "per_serving_nutrients_format",
+                    fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG)
+                ),
+                TypeRole.BodyMedium.size,
+                c.onSecondaryContainer
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+        selectedCard.addView(
+            txt(
+                fmtKcal(food.unit.kcal) + " " + L.t("kcal_unit"),
+                TypeRole.TitleLarge.size,
+                c.onSecondaryContainer,
+                heavy = true
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
+        )
+        col.addView(selectedCard, margin(bottom = Space.s))
+        col.addView(
+            m3Button(L.t("change_food"), ButtonStyle.TONAL, c, R.drawable.ic_foods) {
+                editorSelectingFood = true
+                render(false)
+            },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(Space.s)
+            }
+        )
+    } else {
+        val allFoods = store.foods()
+        val search = fullRoundField(
+            c,
+            text = editorQuery,
+            hintText = L.t("search_food_hint"),
+            inputType = InputType.TYPE_CLASS_TEXT
+        )
+        col.addView(search, margin(bottom = Space.m))
+        val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(listHost, margin(bottom = Space.s))
+
+        fun refreshFoodChoices() {
+            listHost.removeAllViews()
+            val query = editorQuery.trim().lowercase()
+            val filtered = allFoods.filter { f ->
+                if (query.isEmpty()) true
+                else L.foodName(f.builtInKey, f.name).lowercase().contains(query) ||
+                    f.name.lowercase().contains(query) ||
+                    L.foodServing(f.builtInKey, f.serving).lowercase().contains(query)
+            }
+            if (filtered.isEmpty()) {
+                listHost.addView(
+                    txt(L.t("no_matching_food"), TypeRole.BodyMedium.size, c.onSurfaceVariant).apply {
+                        setPadding(dp(Space.l), dp(Space.m), dp(Space.l), dp(Space.m))
+                    }
+                )
+                return
+            }
+            for ((index, item) in filtered.withIndex()) {
+                val count = filtered.size
+                val radii = when {
+                    count == 1 -> floatArrayOf(Shape.L, Shape.L, Shape.L, Shape.L)
+                    index == 0 -> floatArrayOf(Shape.L, Shape.L, Shape.XS, Shape.XS)
+                    index == count - 1 -> floatArrayOf(Shape.XS, Shape.XS, Shape.L, Shape.L)
+                    else -> floatArrayOf(Shape.XS, Shape.XS, Shape.XS, Shape.XS)
+                }
+                val isSelected = editorFood?.id != null && editorFood?.id == item.id && item.id != 0L
+                val fg = if (isSelected) c.onSecondaryContainer else c.onSurface
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(Size.listRowTwoLine)
+                    setPadding(dp(Space.l), dp(Space.s), dp(Space.s), dp(Space.s))
+                    background = rippleBgCorners(
+                        if (isSelected) c.secondaryContainer else c.surfaceContainerHigh,
+                        radii,
+                        withAlpha(fg, StateLayer.PRESSED)
+                    )
+                    isClickable = true
+                    isFocusable = true
+                    this.isSelected = isSelected
+                    val title = L.foodName(item.builtInKey, item.name)
+                    contentDescription = "$title, ${fmtKcal(item.unit.kcal)} ${L.t("kcal_unit")}"
+                    setOnClickListener {
+                        editorFood = item
+                        editorSelectingFood = false
+                        render(false)
+                    }
+                }
+                val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(txt(L.foodName(item.builtInKey, item.name), TypeRole.BodyLarge.size, fg, medium = true))
+                texts.addView(
+                    txt(
+                        L.foodServing(item.builtInKey, item.serving) + " · " + fmtKcal(item.unit.kcal) + " " + L.t("kcal_unit"),
+                        TypeRole.BodyMedium.size,
+                        if (isSelected) c.onSecondaryContainer else c.onSurfaceVariant
+                    ),
+                    LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
+                )
+                row.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
+                if (isSelected) {
+                    row.addView(
+                        ImageView(this).apply {
+                            setImageResource(R.drawable.ic_check)
+                            setColorFilter(c.onSecondaryContainer)
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        },
+                        LinearLayout.LayoutParams(dp(Size.icon), dp(Size.icon)).apply { marginStart = dp(Space.s) }
+                    )
+                }
+                listHost.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                    topMargin = if (index == 0) 0 else dp(2f)
+                })
+            }
+        }
+        refreshFoodChoices()
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editorQuery = s?.toString() ?: ""
+                refreshFoodChoices()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    // -------- Quantity --------
+    if (food != null) {
+        col.addView(m3SectionHeader(L.t("quantity"), "", c), margin(top = Space.m, bottom = Space.m))
+        val qtyCard = m3Card(c.surfaceContainerLow, Shape.XL, Space.card)
+        val qtyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val qtyField = fullRoundField(
+            c,
+            text = editorQuantity,
+            hintText = "1",
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(Space.s), 0, dp(Space.s), 0)
+        }
+        qtyField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editorQuantity = s?.toString() ?: ""
+                refreshPreview()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        fun setQuantity(value: Double) {
+            val text = formatQuantity(value)
+            qtyField.setText(text)
+            qtyField.setSelection(text.length)
+        }
+        val minus = iconButton(R.drawable.ic_remove, L.t("a11y_decrease_quantity"), c.onSurface) {
+            val current = IntakeRules.parseQuantity(qtyField.text.toString()) ?: 1.0
+            setQuantity(IntakeRules.adjustQuantity(current, -1))
+        }
+        val plus = iconButton(R.drawable.ic_add, L.t("a11y_increase_quantity"), c.onSurface) {
+            val current = IntakeRules.parseQuantity(qtyField.text.toString()) ?: 1.0
+            setQuantity(IntakeRules.adjustQuantity(current, 1))
+        }
+        qtyRow.addView(minus, LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin)))
+        qtyRow.addView(qtyField, LinearLayout.LayoutParams(0, dp(Size.textField), 1f).apply { marginStart = dp(Space.s); marginEnd = dp(Space.s) })
+        qtyRow.addView(plus, LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin)))
+        qtyCard.addView(qtyRow, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(qtyCard, margin(bottom = Space.m))
+    }
+
+    val errorView = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
+        visibility = View.GONE
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(Space.s), dp(Space.s), dp(Space.s), dp(Space.s))
+    }
+    col.addView(errorView, margin(top = Space.s))
+
+    fun showError(message: String) {
+        errorView.text = message
+        errorView.visibility = View.VISIBLE
+    }
+
+    val save = m3Button(L.t("save_intake"), ButtonStyle.FILLED, c, R.drawable.ic_check) {
+        val chosenFood = editorFood
+        if (chosenFood == null) {
+            showError(L.t("error_choose_food"))
+            return@m3Button
+        }
+        val qty = IntakeRules.parseQuantity(editorQuantity)
+        if (qty == null) {
+            showError(L.t("error_invalid_quantity"))
+            return@m3Button
+        }
+        val existing = editorEntryId?.let { store.entryById(it) }
+        val entry = IntakeEntry(
+            id = existing?.id ?: 0L,
+            epochDay = existing?.epochDay ?: selectedEpochDay,
+            meal = editorMeal,
+            foodId = chosenFood.id.takeIf { it > 0L },
+            foodKey = chosenFood.builtInKey,
+            foodName = chosenFood.name,
+            serving = chosenFood.serving,
+            quantity = qty,
+            unit = chosenFood.unit,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+        )
+        try {
+            store.saveEntry(entry)
+            toast(L.t("entry_saved"))
+            screen = Screen.TODAY
+            render(true)
+        } catch (e: Exception) {
+            showError(e.message ?: "Invalid intake")
+        }
+    }
+    col.addView(
+        save,
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
+    )
+    if (editing) {
+        val delete = m3Button(
+            L.t("delete_entry"), ButtonStyle.OUTLINED, c, R.drawable.ic_delete, danger = true
+        ) {
+            confirmDeleteEntry(editorEntryId ?: return@m3Button)
+        }
+        col.addView(
+            delete,
+            LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(Space.m)
+            }
+        )
+    }
+    return scroll
+}

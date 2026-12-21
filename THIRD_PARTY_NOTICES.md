@@ -17,11 +17,13 @@ Third-party assets remain under their own licenses:
   upstream SVG paths (Rounded, weight 500; selected states use `FILL=1`) and
   converts them to Android vector drawables. Copyright Google LLC; Apache-2.0.
   Only the intake icon subset is generated.
-- **Roboto / Noto fonts.** Font files are taken unmodified from the sibling
-  Kioku Ledger asset distribution, which packages Roboto and Noto Sans SC / JP
-  subsets under Apache-2.0 / SIL OFL 1.1 respectively. Noto Sans SC subsets
-  cover GB2312 level-1 plus common punctuation and modern extras. Copyright
-  2014–2021 Adobe and Google LLC; Noto is a trademark of Google LLC.
+- **Roboto / Noto fonts.** Roboto and the Noto Sans JP subsets are taken from
+  the sibling Kioku Ledger asset distribution. Noto Sans SC is regenerated for
+  Intake by `tools/subset_cjk_font.py` from the full Noto Sans SC variable font
+  at weight 400 / 500; the subset covers GB2312 level-1, common punctuation
+  (including en dash), the `橄` / `榄` glyphs used by the built-in food list,
+  and modern extras. This is a modified subset under SIL OFL 1.1, with
+  attribution to Adobe and Google LLC; Noto is a trademark of Google LLC.
 - **Kioku Drop · 一滴 · 二重波.** `brand_kioku_mark.xml` and the adaptive
   launcher background / foreground / monochrome drawables are reused from the
   Kioku Ledger asset set. They are original works for kioku-no-minamo and

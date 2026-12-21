@@ -1,0 +1,386 @@
+package com.kiokunominamo.intake
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
+import com.kiokunominamo.design.AppearanceRules
+import com.kiokunominamo.design.ColorMode
+import com.kiokunominamo.design.Colors
+import com.kiokunominamo.design.M3ESpring
+import com.kiokunominamo.design.Shape
+import com.kiokunominamo.design.Size
+import com.kiokunominamo.design.Space
+import com.kiokunominamo.design.StateLayer
+import com.kiokunominamo.design.TypeRole
+import com.kiokunominamo.design.withAlpha
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Locale
+
+internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS }
+
+class MainActivity : Activity() {
+
+    internal lateinit var store: IntakeStore
+    internal lateinit var settings: IntakeSettings
+    internal lateinit var c: Colors
+
+    internal lateinit var contentHost: FrameLayout
+    internal lateinit var nav: LinearLayout
+    internal lateinit var fab: ImageView
+
+    internal var screen: Screen = Screen.TODAY
+    internal var selectedEpochDay: Long = LocalDate.now().toEpochDay()
+    internal var todayEpochDay: Long = LocalDate.now().toEpochDay()
+    internal var statusInset: Int = 0
+    internal var navInset: Int = 0
+
+    // Editor draft survives meal/food choice rebuilds. Text fields keep their own live text.
+    internal var editorEntryId: Long? = null
+    internal var editorMeal: Meal = Meal.BREAKFAST
+    internal var editorFood: Food? = null
+    internal var editorSelectingFood: Boolean = true
+    internal var editorQuery: String = ""
+    internal var editorQuantity: String = "1"
+
+    private var pageMotion: ValueAnimator? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+
+        settings = IntakeSettings(this)
+        settings.resolveLanguage(Locale.getDefault().toLanguageTag())
+        store = IntakeStore(applicationContext)
+        todayEpochDay = LocalDate.now().toEpochDay()
+        selectedEpochDay = todayEpochDay
+        resolveColors()
+
+        val root = FrameLayout(this).apply { setBackgroundColor(c.surface) }
+        contentHost = FrameLayout(this)
+        root.addView(contentHost, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(c.surfaceContainer)
+        }
+        root.addView(
+            nav,
+            FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { gravity = Gravity.BOTTOM }
+        )
+
+        fab = ImageView(this).apply {
+            setImageResource(R.drawable.ic_add)
+            setColorFilter(c.onPrimaryContainer)
+            scaleType = ImageView.ScaleType.CENTER
+            val pad = dp(16f)
+            setPadding(pad, pad, pad, pad)
+            background = rippleBg(
+                c.primaryContainer, Shape.L, withAlpha(c.onPrimaryContainer, StateLayer.PRESSED)
+            )
+            contentDescription = L.t("a11y_new_intake")
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openNewIntake() }
+            pressMorph(dpf(Shape.L), dpf(Shape.LPlus))
+        }
+        root.addView(fab, FrameLayout.LayoutParams(dp(Size.fab), dp(Size.fab), Gravity.END or Gravity.BOTTOM))
+        setContentView(root)
+        applySystemBars()
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                top = bars.top
+                bottom = bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            if (top != statusInset || bottom != navInset) {
+                statusInset = top
+                navInset = bottom
+                contentHost.setPadding(0, top, 0, 0)
+                render(false)
+            }
+            insets
+        }
+        render(false)
+        root.post { root.requestApplyInsets() }
+    }
+
+    override fun onDestroy() {
+        pageMotion?.cancel()
+        store.close()
+        super.onDestroy()
+    }
+
+    /** Resolve shared colors from preferences. Safe before the content view is installed. */
+    internal fun resolveColors() {
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dark = AppearanceRules.darkFor(settings.colorMode, night)
+        val dynamicActive = AppearanceRules.dynamicActive(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S, settings.dynamicEnabled)
+        val amoled = AppearanceRules.amoledFor(dark, settings.amoled)
+        c = AppTheme.of(this, dark, settings.themeId, dynamicActive, amoled)
+    }
+
+    /** Update edge-to-edge system bar icon polarity after the window has a decor view. */
+    internal fun applySystemBars() {
+        val transparent = Color.TRANSPARENT
+        window.statusBarColor = transparent
+        window.navigationBarColor = transparent
+        val decor = window.decorView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            decor.windowInsetsController?.setSystemBarsAppearance(if (c.dark) 0 else mask, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            if (!c.dark) {
+                flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = flags
+        }
+    }
+
+    internal fun rebuildAfterAppearanceChange() {
+        resolveColors()
+        applySystemBars()
+        window.decorView.setBackgroundColor(c.surface)
+        contentHost.setBackgroundColor(c.surface)
+        render(false)
+    }
+
+    /**
+     * Rebuild the active screen. Transitions use shared expressive spatial + effects springs;
+     * with animations disabled the new page is placed directly in its final state.
+     */
+    internal fun render(animate: Boolean) {
+        pageMotion?.cancel()
+        pageMotion = null
+        contentHost.removeAllViews()
+        val page = when (screen) {
+            Screen.TODAY -> buildTodayPage()
+            Screen.EDITOR -> buildEditorPage()
+            Screen.PLAN -> buildPlanPage()
+            Screen.FOODS -> buildFoodsPage()
+            Screen.SETTINGS -> buildSettingsPage()
+        }
+        page.setBackgroundColor(c.surface)
+        contentHost.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
+        contentHost.setBackgroundColor(c.surface)
+        updateChrome()
+        if (animate && Motion.enabled(this)) {
+            page.alpha = 0f
+            page.scaleX = 0.92f
+            page.scaleY = 0.92f
+            pageMotion = MotionSpec.runSprings(
+                this,
+                spatial = M3ESpring.expressiveDefaultSpatial,
+                effects = M3ESpring.expressiveDefaultEffects
+            ) { sp, ef ->
+                page.alpha = ef.coerceIn(0f, 1f)
+                page.scaleX = 0.92f + 0.08f * sp
+                page.scaleY = 0.92f + 0.08f * sp
+            }
+            page.postDelayed({
+                if (page.alpha < 1f && pageMotion == null) {
+                    page.alpha = 1f
+                    page.scaleX = 1f
+                    page.scaleY = 1f
+                }
+            }, 700)
+        }
+    }
+
+    private fun updateChrome() {
+        nav.removeAllViews()
+        val showNav = screen != Screen.EDITOR
+        nav.visibility = if (showNav) View.VISIBLE else View.GONE
+        nav.setBackgroundColor(c.surfaceContainer)
+        nav.setPadding(0, 0, 0, navInset)
+        if (showNav) {
+            val items = listOf(
+                Triple(Screen.TODAY, R.drawable.ic_today, R.drawable.ic_today_fill),
+                Triple(Screen.PLAN, R.drawable.ic_plan, R.drawable.ic_plan_fill),
+                Triple(Screen.FOODS, R.drawable.ic_foods, R.drawable.ic_foods_fill),
+                Triple(Screen.SETTINGS, R.drawable.ic_settings, R.drawable.ic_settings_fill)
+            )
+            for ((target, outline, filled) in items) {
+                val active = screen == target
+                val label = L.t(
+                    when (target) {
+                        Screen.TODAY -> "tab_today"
+                        Screen.PLAN -> "tab_plan"
+                        Screen.FOODS -> "tab_foods"
+                        else -> "tab_settings"
+                    }
+                )
+                val tint = if (active) c.onSecondaryContainer else c.onSurfaceVariant
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = label
+                    isSelected = active
+                    a11yState(if (active) L.t("a11y_selected") else L.t("a11y_not_selected"))
+                    background = rippleBg(Color.TRANSPARENT, Shape.XL, withAlpha(c.onSurface, StateLayer.PRESSED))
+                    pressScale(0.96f)
+                    setOnClickListener {
+                        if (screen == target) {
+                            contentHost.getChildAt(0)?.let { if (it is android.widget.ScrollView) it.smoothScrollTo(0, 0) }
+                        } else {
+                            screen = target
+                            render(true)
+                        }
+                    }
+                }
+                val indicator = FrameLayout(this).apply {
+                    background = if (active) roundBg(c.secondaryContainer, Shape.FULL) else null
+                }
+                indicator.addView(
+                    ImageView(this).apply {
+                        setImageResource(if (active) filled else outline)
+                        setColorFilter(tint)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    FrameLayout.LayoutParams(dp(Size.icon), dp(Size.icon), Gravity.CENTER)
+                )
+                item.addView(
+                    indicator,
+                    LinearLayout.LayoutParams(dp(Size.navIndicatorW), dp(Size.navIndicatorH))
+                )
+                item.addView(
+                    txt(label, TypeRole.LabelMedium.size, if (active) c.secondary else c.onSurfaceVariant, heavy = true),
+                    LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Size.navLabelGap) }
+                )
+                nav.addView(item, LinearLayout.LayoutParams(0, dp(Size.navBar), 1f))
+            }
+        }
+        fab.visibility = if (screen == Screen.TODAY) View.VISIBLE else View.GONE
+        fab.contentDescription = L.t("a11y_new_intake")
+        fab.setColorFilter(c.onPrimaryContainer)
+        fab.background = rippleBg(
+            c.primaryContainer, Shape.L, withAlpha(c.onPrimaryContainer, StateLayer.PRESSED)
+        )
+        fab.pressMorph(dpf(Shape.L), dpf(Shape.LPlus))
+        (fab.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = Gravity.END or Gravity.BOTTOM
+            marginEnd = dp(Space.page)
+            bottomMargin = dp(Size.fabBottomMargin) + navInset
+        }
+        fab.requestLayout()
+        fab.bringToFront()
+    }
+
+    internal fun switchTab(target: Screen) {
+        screen = target
+        render(true)
+    }
+
+    internal fun openNewIntake() {
+        screen = Screen.TODAY
+        editorEntryId = null
+        editorMeal = defaultMealForNow()
+        editorFood = null
+        editorSelectingFood = true
+        editorQuery = ""
+        editorQuantity = "1"
+        screen = Screen.EDITOR
+        render(true)
+    }
+
+    internal fun openEditIntake(id: Long) {
+        val entry = store.entryById(id) ?: return
+        editorEntryId = entry.id
+        editorMeal = entry.meal
+        editorFood = store.foodById(entry.foodId ?: -1L) ?: Food(
+            id = entry.foodId ?: 0L,
+            builtInKey = entry.foodKey,
+            name = entry.foodName,
+            serving = entry.serving,
+            unit = entry.unit
+        )
+        editorSelectingFood = false
+        editorQuery = ""
+        editorQuantity = formatQuantity(entry.quantity)
+        selectedEpochDay = entry.epochDay
+        screen = Screen.EDITOR
+        render(true)
+    }
+
+    private fun defaultMealForNow(): Meal = when (LocalTime.now().hour) {
+        in 5..9 -> Meal.BREAKFAST
+        in 10..14 -> Meal.LUNCH
+        in 15..20 -> Meal.DINNER
+        else -> Meal.SNACK
+    }
+
+    internal fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    @Deprecated("Framework back callback for minSdk 26")
+    override fun onBackPressed() {
+        when (screen) {
+            Screen.TODAY -> @Suppress("DEPRECATION") super.onBackPressed()
+            Screen.EDITOR -> {
+                screen = Screen.TODAY
+                render(true)
+            }
+            else -> {
+                screen = Screen.TODAY
+                render(true)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Date rollover while the app is backgrounded keeps the visible day truthful.
+        val nowDay = LocalDate.now().toEpochDay()
+        if (nowDay != todayEpochDay) {
+            todayEpochDay = nowDay
+            if (screen == Screen.TODAY && selectedEpochDay != nowDay) selectedEpochDay = nowDay
+            render(false)
+        }
+    }
+}
+
+internal fun formatQuantity(q: Double): String {
+    val rounded = Math.round(q * 100.0) / 100.0
+    return if (Math.abs(rounded - Math.round(rounded)) < 0.0001) Math.round(rounded).toString()
+    else String.format(Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
+}
