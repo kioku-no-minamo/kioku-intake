@@ -92,6 +92,10 @@ ICONS: dict[str, Icon] = {
     "ic_check_circle": Icon("Misc", ("check_circle",)),
     "ic_warning": Icon("Misc", ("warning", "error", "warning_amber")),
     "ic_expand_more": Icon("Misc", ("expand_more",)),
+    # OCR entry / scan flow.
+    "ic_scan": Icon("OCR", ("document_scanner", "scanner", "qr_code_scanner")),
+    "ic_gallery": Icon("OCR", ("photo_library", "image", "add_photo_alternate")),
+    "ic_refresh": Icon("OCR", ("refresh", "sync")),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>

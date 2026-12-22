@@ -44,6 +44,7 @@ $KotlinHome = Join-Path $Toolchain "kotlin\kotlinc"
 $Kotlinc = Join-Path $KotlinHome "bin\kotlinc.bat"
 $StdLib = Join-Path $KotlinHome "lib\kotlin-stdlib.jar"
 $Keystore = Join-Path $Toolchain "keystore\debug.keystore"
+$OcrAar = Join-Path $Proj "third_party\ocr\tesseract4android-4.9.0.aar"
 
 $Manifest = Join-Path $Proj "app\src\main\AndroidManifest.xml"
 $ResDir = Join-Path $Proj "app\src\main\res"
@@ -122,7 +123,8 @@ foreach ($tool in @(
         @{ Name = "android.jar"; Path = $Platform },
         @{ Name = "kotlinc"; Path = $Kotlinc },
         @{ Name = "kotlin-stdlib.jar"; Path = $StdLib },
-        @{ Name = "debug.keystore"; Path = $Keystore })) {
+        @{ Name = "debug.keystore"; Path = $Keystore },
+        @{ Name = "tesseract4android AAR"; Path = $OcrAar })) {
     if (-not (Test-Path $tool.Path)) {
         throw "missing $($tool.Name): $($tool.Path)  (see README > Windows build)"
     }
@@ -150,6 +152,18 @@ foreach ($d in @("res", "gen", "classes", "dex")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Work $d) | Out-Null
 }
 
+# OCR dependency: extract the Java classes and native libraries from the vendored
+# Tesseract4Android AAR. No Gradle/AAR merger is needed: the OCR manifest only
+# declares a minSdk, and the Java API is compiled into our single classes.dex.
+Write-Step "extract OCR AAR"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ocrDir = Join-Path $Work "ocr-aar"
+[System.IO.Compression.ZipFile]::ExtractToDirectory($OcrAar, $ocrDir)
+$ocrJar = Join-Path $ocrDir "classes.jar"
+$ocrJni = Join-Path $ocrDir "jni"
+if (-not (Test-Path $ocrJar)) { throw "Tesseract4Android classes.jar missing" }
+if (-not (Test-Path (Join-Path $ocrJni "x86_64\libtesseract.so"))) { throw "OCR x86_64 native libraries missing" }
+
 # ------------------------------------------------------------------ resources
 Write-Step "aapt2 compile"
 $resZip = Join-Path $Work "res.zip"
@@ -167,7 +181,6 @@ Invoke-Tool -Exe (Join-Path $BT "aapt2.exe") -LogName "aapt2-link" -Arguments @(
     "--min-sdk-version", "$MinSdk",
     "--target-sdk-version", "$TargetSdk",
     "--auto-add-overlay",
-    "-A", ($AssetDir -replace '\\', '/'),
     $resZip
 ) | Out-Null
 
@@ -196,7 +209,7 @@ Push-Location $Proj
 try {
     Invoke-Tool -Exe $Kotlinc -LogName "kotlinc" -Arguments (@(
             "-jvm-target", "17", "-nowarn",
-            "-classpath", "$Platform;$classesDir;$StdLib",
+            "-classpath", "$Platform;$classesDir;$StdLib;$ocrJar",
             "-d", $classesDir
         ) + $ktFiles) -EchoOnSuccess | Out-Null
 } finally {
@@ -231,7 +244,7 @@ try {
 
 Invoke-Tool -Exe (Join-Path $BT "d8.bat") -LogName "d8" -Arguments @(
         "--release", "--min-api", "$MinSdk", "--lib", $Platform,
-        "--output", $dexDir, $classesJar, $StdLib
+        "--output", $dexDir, $classesJar, $StdLib, $ocrJar
     ) -EchoOnSuccess | Out-Null
 
 # ------------------------------------------------------------------ package
@@ -255,6 +268,36 @@ try {
         $bytes = [System.IO.File]::ReadAllBytes($dexFile)
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
+
+    # Native OCR libraries: package as lib/<abi>/*.so so Android extracts them
+    # normally (manifest extractNativeLibs=true). All ABIs from the AAR are kept.
+    if (-not (Test-Path $ocrJni)) { throw "OCR native directory missing" }
+    foreach ($lib in (Get-ChildItem -Recurse -Path $ocrJni -Filter "*.so")) {
+        $rel = $lib.FullName.Substring($ocrJni.Length + 1).Replace('\', '/')
+        $entryPath = "lib/$rel"
+        $old = $zip.GetEntry($entryPath)
+        if ($old) { $old.Delete() }
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $lib.FullName, $entryPath,
+            [System.IO.Compression.CompressionLevel]::Optimal)
+    }
+
+    # Bundle assets manually with canonical forward-slash paths. aapt2.exe on
+    # Windows emits backslashes for asset subdirectories, which AssetManager
+    # cannot open ("tessdata\eng.traineddata"). Writing Zip entries ourselves
+    # keeps "assets/tessdata/eng.traineddata" portable.
+    if (Test-Path $AssetDir) {
+        foreach ($asset in (Get-ChildItem -Recurse -Path $AssetDir -File)) {
+            $relAsset = $asset.FullName.Substring($AssetDir.Length + 1).Replace('\', '/')
+            if ($relAsset -eq ".gitkeep" -or $relAsset.EndsWith(".tmp")) { continue }
+            $entryPath = "assets/$relAsset"
+            $old = $zip.GetEntry($entryPath)
+            if ($old) { $old.Delete() }
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $asset.FullName, $entryPath,
+                [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    }
 } finally { $zip.Dispose() }
 
 $alignedApk = Join-Path $Work "app-aligned.apk"

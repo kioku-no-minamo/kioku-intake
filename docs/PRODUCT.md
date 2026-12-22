@@ -1,5 +1,7 @@
 # kioku-intake · v0.1 产品规格
 
+> 后续版本：v0.2.0 在本基线之上新增实验性离线 OCR，见 [OCR.md](OCR.md)。本文件继续作为 v0.1.0 的范围与验收基线；其中「明确不在 v0.1」的 OCR 项已在 v0.2.0 变更。
+
 > 状态：已定稿，作为首个可交付版本的范围与验收依据。
 >
 > 产品定位：一个纯离线、手动记录的每日摄入 App。界面遵循 `shared/docs/INTAKE_STYLE.md` 与共享设计内核。
@@ -127,4 +129,3 @@ v0.1 支持简体中文与英文。品牌名保持 `Kioku Intake`、`kioku-intak
 3. `tools/check_i18n.py`、`tools/check_m3e.py`：静态守卫。
 4. `build.ps1` + `apksigner verify`：真实 APK 构建。
 5. Android 模拟器：安装启动、新建 / 编辑 / 删除、日期切换、自定义食物、计划保存、重启持久化、主题与语言切换；保存 `shots/` 截图作验收证据（不提交截图）。
-

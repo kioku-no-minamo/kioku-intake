@@ -1,0 +1,767 @@
+package com.kiokunominamo.intake
+
+import kotlin.system.exitProcess
+
+/**
+ * Pure-JVM assertions for OcrParser. No Android, no Gradle:
+ * `tools/test_ocr_parser.ps1` compiles OcrParser.kt + this file and runs it.
+ */
+
+private var passed = 0
+private var failed = 0
+
+private fun check(name: String, condition: Boolean, detail: String = "") {
+    if (condition) {
+        passed++
+        println("  PASS  $name")
+    } else {
+        failed++
+        println("  FAIL  $name" + if (detail.isEmpty()) "" else "  [$detail]")
+    }
+}
+
+private fun expect(label: String, actual: String, expected: String) {
+    check(label, actual == expected, "expected '$expected' but was '$actual'")
+}
+
+private fun expectInt(label: String, actual: Int, expected: Int) {
+    check(label, actual == expected, "expected $expected but was $actual")
+}
+
+/** English language energy label with a per-serving basis. */
+private fun englishEnergy(line: String): OcrDraft = OcrParser.parse(
+    listOf(
+        OcrTextLine("Test Crackers"),
+        OcrTextLine("Nutrition Facts"),
+        OcrTextLine("Serving size 1 cup"),
+        OcrTextLine(line)
+    )
+)
+
+/** Chinese label with a per-100-g header and a single energy line. */
+private fun chineseEnergy(line: String): OcrDraft = OcrParser.parse(
+    listOf(
+        OcrTextLine("测试饼干"),
+        OcrTextLine("营养成分表"),
+        OcrTextLine("项目 每100克 NRV%"),
+        OcrTextLine(line)
+    )
+)
+
+private fun allBlank(label: String, draft: OcrDraft) {
+    check(
+        "$label: six fields are blank",
+        draft.name.isEmpty() && draft.serving.isEmpty() && draft.kcal.isEmpty() &&
+            draft.protein.isEmpty() && draft.carbs.isEmpty() && draft.fat.isEmpty()
+    )
+    check(
+        "$label: all confidences are 0",
+        draft.nameConfidence == 0 && draft.servingConfidence == 0 && draft.kcalConfidence == 0 &&
+            draft.proteinConfidence == 0 && draft.carbsConfidence == 0 && draft.fatConfidence == 0
+    )
+    check("$label: basis is UNKNOWN", draft.basis == OcrBasis.UNKNOWN)
+    expectInt("$label: presentCount is 0", draft.presentCount(), 0)
+    expectInt("$label: needsReviewCount is 6", draft.needsReviewCount(), 6)
+}
+
+fun main() {
+    println("ocr parser tests")
+
+    // ---- 1. Chinese label: title, kJ conversion, grams, trailing NRV%, per 100 g ----
+    val zh = OcrParser.parse(
+        listOf(
+            OcrTextLine("  香浓燕麦饼干  "),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("能量 1800千焦 21%"),
+            OcrTextLine("蛋白质 12.5克 21%"),
+            OcrTextLine("脂肪 8.2克 14%"),
+            OcrTextLine("碳水化合物 56克 19%"),
+            OcrTextLine("钠 200毫克 10%")
+        )
+    )
+    expect("zh kJ label: name", zh.name, "香浓燕麦饼干")
+    expect("zh kJ label: basis PER_100_G", zh.basis.name, "PER_100_G")
+    expect("zh kJ label: serving 100 g", zh.serving, "100 g")
+    expectInt("zh kJ label: servingConfidence from basis line", zh.servingConfidence, 100)
+    expect("zh kJ label: 1800 kJ -> 430.21 kcal", zh.kcal, "430.21")
+    expect("zh kJ label: protein", zh.protein, "12.5")
+    expect("zh kJ label: fat (not a sodium/other row)", zh.fat, "8.2")
+    expect("zh kJ label: carbs", zh.carbs, "56")
+    expectInt("zh kJ label: nameConfidence", zh.nameConfidence, 100)
+    expectInt("zh kJ label: kcalConfidence", zh.kcalConfidence, 100)
+    expectInt("zh kJ label: proteinConfidence", zh.proteinConfidence, 100)
+    expectInt("zh kJ label: carbsConfidence", zh.carbsConfidence, 100)
+    expectInt("zh kJ label: fatConfidence", zh.fatConfidence, 100)
+    expectInt("zh kJ label: presentCount", zh.presentCount(), 6)
+    expectInt("zh kJ label: needsReviewCount", zh.needsReviewCount(), 0)
+
+    // ---- 2. Chinese label: direct kcal, per-serving, split serving phrase ----
+    val zhDirect = OcrParser.parse(
+        listOf(
+            OcrTextLine("红枣夹心饼干"),
+            OcrTextLine("每份 30克"),
+            OcrTextLine("能量 520千卡"),
+            OcrTextLine("蛋白质 6.5克"),
+            OcrTextLine("脂肪 24克"),
+            OcrTextLine("碳水化合物 66克")
+        )
+    )
+    expect("zh per-serving: name", zhDirect.name, "红枣夹心饼干")
+    check("zh per-serving: basis PER_SERVING", zhDirect.basis == OcrBasis.PER_SERVING)
+    expect("zh per-serving: serving phrase kept", zhDirect.serving, "每份 30克")
+    expectInt("zh per-serving: servingConfidence", zhDirect.servingConfidence, 100)
+    expect("zh per-serving: 千卡 used directly (not /4.184)", zhDirect.kcal, "520")
+    expect("zh per-serving: protein", zhDirect.protein, "6.5")
+    expect("zh per-serving: fat", zhDirect.fat, "24")
+    expect("zh per-serving: carbs", zhDirect.carbs, "66")
+    expectInt("zh per-serving: presentCount", zhDirect.presentCount(), 6)
+    expectInt("zh per-serving: needsReviewCount", zhDirect.needsReviewCount(), 0)
+
+    val zhSplit = OcrParser.parse(
+        "黑芝麻糊\n热量 180大卡\n每份\n30克\n蛋白质 5克\n脂肪 3克\n碳水 40克"
+    )
+    expect("zh split serving: name", zhSplit.name, "黑芝麻糊")
+    check("zh split serving: basis PER_SERVING", zhSplit.basis == OcrBasis.PER_SERVING)
+    expect("zh split serving: phrase joined across two lines", zhSplit.serving, "每份 30克")
+    expectInt("zh split serving: servingConfidence from 每份 line", zhSplit.servingConfidence, 100)
+    expect("zh split serving: 大卡 used directly", zhSplit.kcal, "180")
+    expect("zh split serving: protein", zhSplit.protein, "5")
+    expect("zh split serving: fat", zhSplit.fat, "3")
+    expect("zh split serving: 碳水 alias", zhSplit.carbs, "40")
+
+    // ---- 3. English FDA-style label: sub-rows must not be borrowed ----
+    val fda = OcrParser.parse(
+        listOf(
+            OcrTextLine("Oatmeal Raisin Cookies"),
+            OcrTextLine("Nutrition Facts"),
+            OcrTextLine("Serving size 2/3 cup (55g)"),
+            OcrTextLine("Calories 230"),
+            OcrTextLine("Total Fat 8g 10%"),
+            OcrTextLine("Saturated Fat 1g 5%"),
+            OcrTextLine("Trans Fat 0g"),
+            OcrTextLine("Cholesterol 0mg 0%"),
+            OcrTextLine("Sodium 160mg 7%"),
+            OcrTextLine("Total Carbohydrate 37g 13%"),
+            OcrTextLine("Dietary Fiber 4g 15%"),
+            OcrTextLine("Total Sugars 12g"),
+            OcrTextLine("Includes 10g Added Sugars 20%"),
+            OcrTextLine("Protein 4g"),
+            OcrTextLine("Vitamin D 0mcg 0%"),
+            OcrTextLine("Calcium 20mg 2%"),
+            OcrTextLine("Iron 1.8mg 10%"),
+            OcrTextLine("Potassium 200mg 4%")
+        )
+    )
+    expect("fda: name before Nutrition Facts", fda.name, "Oatmeal Raisin Cookies")
+    check("fda: basis PER_SERVING", fda.basis == OcrBasis.PER_SERVING)
+    expect("fda: serving phrase", fda.serving, "Serving size 2/3 cup (55g)")
+    expectInt("fda: servingConfidence", fda.servingConfidence, 100)
+    expect("fda: Calories 230 prefilled as kcal", fda.kcal, "230")
+    expect("fda: Total Fat 8g (not saturated/trans)", fda.fat, "8")
+    expect("fda: Total Carbohydrate 37g (not fiber/sugars)", fda.carbs, "37")
+    expect("fda: Protein 4g", fda.protein, "4")
+    expectInt("fda: presentCount", fda.presentCount(), 6)
+    expectInt("fda: needsReviewCount", fda.needsReviewCount(), 0)
+
+    // ---- 4. Energy sources, units and "Calories from Fat" ----
+    expect("energy: kJ converted", chineseEnergy("能量 418.4千焦").kcal, "100")
+    expect("energy: 热量 alias", chineseEnergy("热量 418.4千焦").kcal, "100")
+    expect("energy: 千卡 is direct", chineseEnergy("能量 123千卡").kcal, "123")
+    expect("energy: 大卡 is direct", chineseEnergy("能量 123大卡").kcal, "123")
+    expect("energy: 千焦 converted, not read as 千卡", chineseEnergy("能量 1000千焦").kcal, "239.01")
+    expect("energy: 4.184 kJ is exactly 1 kcal", chineseEnergy("能量 4.184kJ").kcal, "1")
+    expect("energy: zero kJ stays zero", chineseEnergy("能量 0千焦").kcal, "0")
+    expect("energy: explicit kcal wins over earlier kJ", chineseEnergy("能量 2000千焦（480千卡）").kcal, "480")
+    expect("energy: header-unit kcal line", chineseEnergy("能量（kcal）123 6%").kcal, "123")
+    expect("energy: header-unit kJ line", chineseEnergy("能量(kJ) 1000 12%").kcal, "239.01")
+    check("energy: Chinese 能量 without a unit is blank", chineseEnergy("能量 1800").kcal.isEmpty())
+    check("energy: Chinese 热量 without a unit is blank", chineseEnergy("热量 1800 21%").kcal.isEmpty())
+    expect("energy: English kJ converted", englishEnergy("Energy 500 kJ").kcal, "119.5")
+    expect("energy: English kJ + kcal uses explicit kcal", englishEnergy("Energy 500kJ 120kcal").kcal, "120")
+    expect("energy: English kcal abbreviation direct", englishEnergy("Calories 230 kcal").kcal, "230")
+    expect("energy: Calories with no unit is kcal by label convention", englishEnergy("Calories 230").kcal, "230")
+    check("energy: Energy without any unit is blank", englishEnergy("Energy 1800").kcal.isEmpty())
+    check("energy: Energy with only a percentage is blank", englishEnergy("Energy 1800 21%").kcal.isEmpty())
+    expect("energy: calories from fat line alone is not total kcal", englishEnergy("Calories from Fat 30").kcal, "")
+    expect("energy: Calories from Fat before Calories is skipped", englishEnergy("Calories from Fat 30 Calories 120").kcal, "120")
+    expect("energy: Calories from Fat after Calories is ignored", englishEnergy("Calories 120 Calories from Fat 30").kcal, "120")
+    expect("energy: explicit kcal chosen after a bare number", englishEnergy("Energy 1800 21% 430 kcal").kcal, "430")
+    expect("energy: single-line English kJ", englishEnergy("Energy 418.4 kJ").kcal, "100")
+
+    // ---- 5. Low confidence: prefill but flag; missing is blank; thresholds ----
+    val flagged = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干", 95),
+            OcrTextLine("营养成分表", 100),
+            OcrTextLine("项目 每100克 NRV%", 80),
+            OcrTextLine("能量 1800千焦 21%", 40),
+            OcrTextLine("蛋白质 12.5克 21%", 40),
+            OcrTextLine("脂肪 8克", 90)
+        )
+    )
+    expect("low-confidence: name prefilled", flagged.name, "燕麦饼干")
+    expectInt("low-confidence: name confidence", flagged.nameConfidence, 95)
+    expect("low-confidence: serving prefilled", flagged.serving, "100 g")
+    expectInt("low-confidence: serving confidence", flagged.servingConfidence, 80)
+    expect("low-confidence: kcal prefilled", flagged.kcal, "430.21")
+    expectInt("low-confidence: kcal confidence", flagged.kcalConfidence, 40)
+    expect("low-confidence: protein prefilled", flagged.protein, "12.5")
+    expectInt("low-confidence: protein confidence", flagged.proteinConfidence, 40)
+    expect("low-confidence: fat prefilled", flagged.fat, "8")
+    expectInt("low-confidence: fat confidence", flagged.fatConfidence, 90)
+    check("low-confidence: missing carbs blank", flagged.carbs.isEmpty())
+    expectInt("low-confidence: missing carbs confidence 0", flagged.carbsConfidence, 0)
+    expectInt("low-confidence: presentCount", flagged.presentCount(), 5)
+    expectInt("low-confidence: whole default draft flagged (kcal, protein, carbs)", flagged.needsReviewCount(), 3)
+    expectInt("low-confidence: threshold 40 excludes confidence == 40", flagged.needsReviewCount(40), 1)
+    expectInt("low-confidence: threshold 41 flags 40s too", flagged.needsReviewCount(41), 3)
+    expectInt("low-confidence: threshold 0 counts blank only", flagged.needsReviewCount(0), 1)
+    expectInt("low-confidence: threshold 101 counts all six", flagged.needsReviewCount(101), 6)
+    expectInt("public CONFIDENCE_REVIEW is 65", OcrParser.CONFIDENCE_REVIEW, 65)
+
+    val boundary = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干", 65),
+            OcrTextLine("营养成分表", 100),
+            OcrTextLine("项目 每100克 NRV%", 65),
+            OcrTextLine("能量 418.4千焦", 65),
+            OcrTextLine("蛋白质 10克", 64),
+            OcrTextLine("脂肪 2克", 100),
+            OcrTextLine("碳水化合物 20克", 100)
+        )
+    )
+    expectInt("threshold: confidence 64 is flagged", boundary.needsReviewCount(), 1)
+    expectInt("threshold: confidence 65 is not flagged", boundary.needsReviewCount(65), 1)
+    expectInt("threshold: 64 is not below 64", boundary.needsReviewCount(64), 0)
+    expectInt("threshold: 66 flags the 65s too", boundary.needsReviewCount(66), 4)
+    expectInt("threshold: presentCount includes low-confidence prefills", boundary.presentCount(), 6)
+
+    val manual = OcrDraft(
+        name = "A", serving = "1", kcal = "10", protein = "", carbs = "20", fat = "3",
+        nameConfidence = 100, servingConfidence = 100, kcalConfidence = 65, proteinConfidence = 0,
+        carbsConfidence = 64, fatConfidence = 100
+    )
+    expectInt("manual draft: presentCount", manual.presentCount(), 5)
+    expectInt("manual draft: needsReview default counts blank + 64", manual.needsReviewCount(), 2)
+    expectInt("manual draft: confidence 65 not flagged at default", manual.needsReviewCount(65), 2)
+    expectInt("manual draft: confidence 65 flagged at 66", manual.needsReviewCount(66), 3)
+    expectInt("manual draft: blank always flagged even at threshold 0", manual.needsReviewCount(0), 1)
+    expectInt("manual draft: blank counted at negative threshold", manual.needsReviewCount(-5), 1)
+    check("manual draft: default basis UNKNOWN", manual.basis == OcrBasis.UNKNOWN)
+    val copied = manual.copy(kcal = "11")
+    check("manual draft: data-class copy keeps confidence/basis", copied.kcal == "11" && copied.kcalConfidence == 65 &&
+        copied.basis == OcrBasis.UNKNOWN)
+
+    // ---- 6. Zero values, commas, decimals, no-space OCR, signs, rejected units ----
+    val numeric = OcrParser.parse(
+        listOf(
+            OcrTextLine("营养燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("能量 1,800.0 kJ 21%"),
+            OcrTextLine("蛋白质 0 g 0%"),
+            OcrTextLine("脂肪 1,234.50克 10%"),
+            OcrTextLine("碳水化合物 0.00克 0%")
+        )
+    )
+    expect("numeric: comma+decimal kJ -> kcal", numeric.kcal, "430.21")
+    expect("numeric: zero grams -> 0", numeric.protein, "0")
+    expect("numeric: thousands comma + trailing zero", numeric.fat, "1234.5")
+    expect("numeric: 0.00 -> 0", numeric.carbs, "0")
+
+    val compactOcr = OcrParser.parse(
+        listOf(
+            OcrTextLine("营养燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目每100克NRV%"),
+            OcrTextLine("能量1800千焦21%"),
+            OcrTextLine("蛋白质+12.5克21%"),
+            OcrTextLine("脂肪0g10%"),
+            OcrTextLine("碳水化合物56.00克19%")
+        )
+    )
+    expect("no-space OCR: kJ converted", compactOcr.kcal, "430.21")
+    expect("no-space OCR: plus sign accepted", compactOcr.protein, "12.5")
+    expect("no-space OCR: 0g", compactOcr.fat, "0")
+    expect("no-space OCR: trailing zeros normalized", compactOcr.carbs, "56")
+
+    val leadingDot = OcrParser.parse(
+        listOf(
+            OcrTextLine("测试饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("脂肪 .5克 3%")
+        )
+    )
+    expect("leading-dot decimal .5克 -> 0.5", leadingDot.fat, "0.5")
+    check("leading-dot label: kcal missing", leadingDot.kcal.isEmpty())
+    expectInt("leading-dot label: presentCount", leadingDot.presentCount(), 3)
+    expectInt("leading-dot label: needsReviewCount", leadingDot.needsReviewCount(), 3)
+
+    val badComma = OcrParser.parse(
+        listOf(
+            OcrTextLine("测试饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("蛋白质 1,23.5克 10%"),
+            OcrTextLine("脂肪 12,5克")
+        )
+    )
+    check("malformed thousands grouping: protein not guessed", badComma.protein.isEmpty())
+    check("decimal comma is not a decimal separator: fat blank", badComma.fat.isEmpty())
+    expectInt("decimal comma: protein confidence 0", badComma.proteinConfidence, 0)
+    expectInt("decimal comma: fat confidence 0", badComma.fatConfidence, 0)
+
+    val rejected = OcrParser.parse(
+        listOf(
+            OcrTextLine("测试饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("蛋白质 -2.5克 21%"),
+            OcrTextLine("脂肪 250mg 20%"),
+            OcrTextLine("碳水化合物 0.5毫克 4%")
+        )
+    )
+    check("negative protein is rejected", rejected.protein.isEmpty())
+    check("mg fat is rejected", rejected.fat.isEmpty())
+    check("毫克 carbs are rejected", rejected.carbs.isEmpty())
+    check("rejected values: kcal stays blank", rejected.kcal.isEmpty())
+    expectInt("rejected values: presentCount is name+serving", rejected.presentCount(), 2)
+    expectInt("rejected values: needsReviewCount is the four missing fields", rejected.needsReviewCount(), 4)
+    expectInt("rejected values: protein confidence 0", rejected.proteinConfidence, 0)
+    expectInt("rejected values: fat confidence 0", rejected.fatConfidence, 0)
+    expectInt("rejected values: carbs confidence 0", rejected.carbsConfidence, 0)
+
+    val negativeEnergy = OcrParser.parse(
+        listOf(
+            OcrTextLine("测试饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("能量 -100千焦"),
+            OcrTextLine("蛋白质 10克")
+        )
+    )
+    check("negative energy is rejected", negativeEnergy.kcal.isEmpty())
+    expectInt("negative energy: kcal confidence 0", negativeEnergy.kcalConfidence, 0)
+    expect("negative energy: other fields still parse", negativeEnergy.protein, "10")
+    expectInt("negative energy: presentCount", negativeEnergy.presentCount(), 3)
+
+    val badThenGood = OcrParser.parse(
+        listOf(
+            OcrTextLine("测试饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("蛋白质 250mg 20%"),
+            OcrTextLine("蛋白质 10g 20%")
+        )
+    )
+    expect("a later valid gram row is used after a rejected mg row", badThenGood.protein, "10")
+
+    // ---- 7. Header units in a gap like 蛋白质(g) 12.5 21% ----
+    val headerUnits = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("能量（kJ）1800 21%"),
+            OcrTextLine("蛋白质(g) 12.5 21%"),
+            OcrTextLine("脂肪（克） 8 14%"),
+            OcrTextLine("碳水化合物(g) 56 19%")
+        )
+    )
+    expect("header unit: energy kJ converted", headerUnits.kcal, "430.21")
+    expect("header unit: protein grams", headerUnits.protein, "12.5")
+    expect("header unit: fat grams (full-width brackets)", headerUnits.fat, "8")
+    expect("header unit: carbs grams", headerUnits.carbs, "56")
+    check("header unit: other fields did not disturb basis", headerUnits.basis == OcrBasis.PER_100_G)
+
+    val headerRejected = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("蛋白质(g) 250mg 20%"),
+            OcrTextLine("脂肪(g) 21%"),
+            OcrTextLine("碳水化合物(g) 250 milligrams 8%")
+        )
+    )
+    check("header unit: attached mg still rejected", headerRejected.protein.isEmpty())
+    check("header unit: a lone percentage is not taken as grams", headerRejected.fat.isEmpty())
+    check("header unit: spelled-out milligrams still rejected", headerRejected.carbs.isEmpty())
+
+    // ---- 8. Basis detection variants and confidence ----
+    val per100Variants = listOf("Per 100 g", "per100g", "每100克", "每 100 克", "每100g", "每100公克", "per 100 grams")
+    for (variant in per100Variants) {
+        val draft = OcrParser.parse(
+            listOf(
+                OcrTextLine("Test Food"),
+                OcrTextLine("Nutrition Facts"),
+                OcrTextLine(variant),
+                OcrTextLine("Calories 100"),
+                OcrTextLine("Protein 1g")
+            )
+        )
+        check("basis variant '$variant' -> PER_100_G", draft.basis == OcrBasis.PER_100_G)
+        expect("basis variant '$variant' -> serving 100 g", draft.serving, "100 g")
+        expect("basis variant '$variant' -> Calories parsed", draft.kcal, "100")
+    }
+
+    val perServingVariants = listOf("每份", "每一份", "Serving size 1 cup", "Per serving", "per serving", "each serving")
+    for (variant in perServingVariants) {
+        val draft = OcrParser.parse(
+            listOf(
+                OcrTextLine("Test Food"),
+                OcrTextLine("Nutrition Facts"),
+                OcrTextLine(variant),
+                OcrTextLine("Calories 100")
+            )
+        )
+        check("per-serving variant '$variant' -> PER_SERVING", draft.basis == OcrBasis.PER_SERVING)
+        check("per-serving variant '$variant' -> serving phrase captured", draft.serving.isNotEmpty())
+        expectInt("per-serving variant '$variant' -> servingConfidence", draft.servingConfidence, 100)
+    }
+
+    val mlLabel = OcrParser.parse(
+        listOf(
+            OcrTextLine("鲜榨橙汁饮料"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100毫升 NRV%"),
+            OcrTextLine("能量 180千焦 2%"),
+            OcrTextLine("蛋白质 0克"),
+            OcrTextLine("脂肪 0克"),
+            OcrTextLine("碳水化合物 10.5克")
+        )
+    )
+    check("per 100 ml: basis PER_100_ML", mlLabel.basis == OcrBasis.PER_100_ML)
+    expect("per 100 ml: serving 100 ml", mlLabel.serving, "100 ml")
+    expectInt("per 100 ml: servingConfidence", mlLabel.servingConfidence, 100)
+    expect("per 100 ml: kJ conversion", mlLabel.kcal, "43.02")
+    expect("per 100 ml: zero protein -> 0", mlLabel.protein, "0")
+    expect("per 100 ml: zero fat -> 0", mlLabel.fat, "0")
+    expect("per 100 ml: carbs", mlLabel.carbs, "10.5")
+
+    val mlEnglish = OcrParser.parse(
+        "Orange Juice\nNutrition Facts\nPer 100 ml\nEnergy 180 kJ\nTotal Fat 0g\nTotal Carbohydrate 10g\nProtein 1g"
+    )
+    check("English per 100 ml: basis PER_100_ML", mlEnglish.basis == OcrBasis.PER_100_ML)
+    expect("English per 100 ml: serving 100 ml", mlEnglish.serving, "100 ml")
+    expect("English per 100 ml: kJ conversion", mlEnglish.kcal, "43.02")
+    expect("English per 100 ml: protein", mlEnglish.protein, "1")
+
+    val splitServing = OcrParser.parse("燕麦饼干\nServing size\n1 cup (240 ml)\nCalories 230")
+    check("split serving: basis PER_SERVING", splitServing.basis == OcrBasis.PER_SERVING)
+    expect("split serving: phrase joined", splitServing.serving, "Serving size 1 cup (240 ml)")
+    expectInt("split serving: phrase fits in 30 chars", splitServing.serving.length, 27)
+    expectInt("split serving: confidence from basis line", splitServing.servingConfidence, 100)
+    expect("split serving: energy still parsed", splitServing.kcal, "230")
+
+    val noSizeServing = OcrParser.parse("燕麦饼干\nServing size\nCalories 230\nTotal Fat 8g")
+    check("split serving without a size: basis PER_SERVING", noSizeServing.basis == OcrBasis.PER_SERVING)
+    expect("split serving without a size: does not swallow Calories line", noSizeServing.serving, "Serving size")
+    expect("split serving without a size: Calories still parsed", noSizeServing.kcal, "230")
+    expect("split serving without a size: fat still parsed", noSizeServing.fat, "8")
+
+    val longServing = OcrParser.parse(
+        "燕麦饼干\nServing size 1 extra large family bowl (480 ml)\nCalories 300"
+    )
+    check("long serving: truncated to at most 30 chars", longServing.serving.length == 30)
+    check("long serving: keeps the beginning of the phrase", longServing.serving.startsWith("Serving size 1 extra large"))
+    expect("long serving: energy still parsed", longServing.kcal, "300")
+
+    val weakServing = OcrParser.parse(
+        "燕麦饼干\n份量 30克\n能量 120千卡\n蛋白质 2克"
+    )
+    check("weak serving phrase: basis stays UNKNOWN", weakServing.basis == OcrBasis.UNKNOWN)
+    expect("weak serving phrase: serving captured", weakServing.serving, "份量 30克")
+    expectInt("weak serving phrase: confidence from phrase line", weakServing.servingConfidence, 100)
+    expect("weak serving phrase: kcal still parsed", weakServing.kcal, "120")
+    expect("weak serving phrase: protein still parsed", weakServing.protein, "2")
+
+    val lowBasis = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干", 90),
+            OcrTextLine("项目 每100克 NRV%", 40),
+            OcrTextLine("能量 418.4千焦", 90),
+            OcrTextLine("蛋白质 10克", 90)
+        )
+    )
+    check("low-confidence basis line: PER_100_G still set", lowBasis.basis == OcrBasis.PER_100_G)
+    expect("low-confidence basis line: serving 100 g", lowBasis.serving, "100 g")
+    expectInt("low-confidence basis line: servingConfidence is 40", lowBasis.servingConfidence, 40)
+    expectInt("low-confidence basis line: low serving flagged with missing fields", lowBasis.needsReviewCount(), 3)
+
+    val bothBases = OcrParser.parse(
+        "燕麦饼干\n每份 30克\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦\n蛋白质 10克"
+    )
+    check("explicit per-100 marker wins over per-serving marker", bothBases.basis == OcrBasis.PER_100_G)
+    expect("explicit per-100 marker: serving 100 g", bothBases.serving, "100 g")
+    expect("explicit per-100 marker: title still found", bothBases.name, "燕麦饼干")
+    expect("explicit per-100 marker: energy parsed", bothBases.kcal, "100")
+
+    val onlyMetaNoBasis = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n能量 418.4千焦\n蛋白质 10克\n脂肪 1克\n碳水化合物 20克"
+    )
+    check("no basis marker: UNKNOWN", onlyMetaNoBasis.basis == OcrBasis.UNKNOWN)
+    check("no basis marker: serving blank", onlyMetaNoBasis.serving.isEmpty())
+    expectInt("no basis marker: servingConfidence 0", onlyMetaNoBasis.servingConfidence, 0)
+    expectInt("no basis marker: presentCount is name + four values", onlyMetaNoBasis.presentCount(), 5)
+    expectInt("no basis marker: needsReviewCount is serving only", onlyMetaNoBasis.needsReviewCount(), 1)
+
+    // ---- 9. Whitespace, form feeds, pipes, blank lines, raw text not mutated ----
+    val ff = OcrParser.parse(
+        "\n   \n燕麦饼干\r\n\u000C\n营养成分表\u000C\n项目 每100克 NRV%\u000C\n能量\u000C1800千焦 21%\u000C\n" +
+            "蛋白质\u000C12.5克 21%\u000C\n脂肪 8\u000C克\n碳水化合物 56克\n\n\n"
+    )
+    expect("form feeds/blank lines: name", ff.name, "燕麦饼干")
+    check("form feeds/blank lines: basis PER_100_G", ff.basis == OcrBasis.PER_100_G)
+    expect("form feeds/blank lines: kcal", ff.kcal, "430.21")
+    expect("form feeds/blank lines: protein split by form feed", ff.protein, "12.5")
+    expect("form feeds/blank lines: fat split by form feed", ff.fat, "8")
+    expect("form feeds/blank lines: carbs", ff.carbs, "56")
+
+    val piped = OcrParser.parse(
+        "| 全麦苏打饼干 |\n| 营养成分表 |\n| 项目 每100克 NRV% |\n| 能量 418.4千焦 |\n" +
+            "| 蛋白质 10克 |\n| 脂肪 2克 |\n| 碳水化合物 20克 |"
+    )
+    expect("stray pipes: name", piped.name, "全麦苏打饼干")
+    expect("stray pipes: kcal", piped.kcal, "100")
+    expect("stray pipes: protein", piped.protein, "10")
+    expect("stray pipes: fat", piped.fat, "2")
+    expect("stray pipes: carbs", piped.carbs, "20")
+    check("stray pipes: basis PER_100_G", piped.basis == OcrBasis.PER_100_G)
+
+    val rawLines = listOf(
+        OcrTextLine("  燕麦饼干  "),
+        OcrTextLine(" 营养成分表 "),
+        OcrTextLine(" 项目 每100克 NRV% "),
+        OcrTextLine(" 能量 418.4千焦 10% ")
+    )
+    val snapshot = rawLines.map { it.text }
+    val fromRaw = OcrParser.parse(rawLines)
+    check("input OcrTextLine list/text is not mutated", rawLines.map { it.text } == snapshot &&
+        rawLines[0].text == "  燕麦饼干  ")
+    expect("input list still parses name", fromRaw.name, "燕麦饼干")
+    expect("input list still parses kcal", fromRaw.kcal, "100")
+
+    // ---- 10. Empty / garbage / very long input ----
+    allBlank("empty string", OcrParser.parse(""))
+    allBlank("whitespace/newline/form-feed only", OcrParser.parse("   \n\t\n\u000C\n\r\n   "))
+    allBlank("symbol/number garbage", OcrParser.parse("@@@ ### %%% 12345\n!!!\n****\n||||\n"))
+    allBlank("table-free word garbage", OcrParser.parse("random garbage words only\nno nutrition data here"))
+    allBlank("empty line list", OcrParser.parse(emptyList()))
+    allBlank("blank OcrTextLine list", OcrParser.parse(listOf(OcrTextLine("   "), OcrTextLine("\u000C"), OcrTextLine("|||"))))
+
+    val huge = "x".repeat(200_000) + "\n" + "9,".repeat(20_000) + "\n" + "a b c ".repeat(40_000)
+    val hugeDraft = OcrParser.parse(huge)
+    allBlank("very long garbage text", hugeDraft)
+
+    val longPrefix = OcrParser.parse(
+        "x".repeat(50_000) + "\n燕麦饼干\n营养成分表\n项目 每100克 NRV%\n蛋白质 12.5克"
+    )
+    expect("very long line skipped, later title still found", longPrefix.name, "燕麦饼干")
+    expect("very long line skipped, later protein still found", longPrefix.protein, "12.5")
+
+    var hugeNumberOk = true
+    try {
+        val hugeNumber = chineseEnergy("能量 " + "9".repeat(2_000) + "千焦")
+        hugeNumberOk = hugeNumber.kcal.isEmpty()
+        val hugeDecimal = OcrParser.parse(
+            listOf(
+                OcrTextLine("测试饼干"),
+                OcrTextLine("营养成分表"),
+                OcrTextLine("项目 每100克 NRV%"),
+                OcrTextLine("蛋白质 " + "1".repeat(2_000) + "g")
+            )
+        )
+        hugeNumberOk = hugeNumberOk && hugeDecimal.protein.isEmpty()
+    } catch (e: Exception) {
+        hugeNumberOk = false
+    }
+    check("overlong numeric tokens are rejected without crashing", hugeNumberOk)
+
+    // ---- 11. Name selection: noise, metadata, none, length, punctuation ----
+    val titleAfterNoise = OcrParser.parse(
+        "100 g\n25%\n燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦"
+    )
+    expect("name: pure number/percent lines are skipped", titleAfterNoise.name, "燕麦饼干")
+
+    val noTitle = OcrParser.parse(
+        "营养成分表\n项目 每100克 NRV%\n能量 418.4千焦\n蛋白质 10克\n脂肪 2克\n碳水化合物 20克"
+    )
+    check("name: no plausible title -> blank", noTitle.name.isEmpty())
+    expectInt("name: no plausible title -> confidence 0", noTitle.nameConfidence, 0)
+    expectInt("name: missing title counted for review", noTitle.needsReviewCount(), 1)
+    expectInt("name: other fields still present", noTitle.presentCount(), 5)
+
+    val noTitleServing = OcrParser.parse(
+        "100 g\n25%\nServing size 1 cup\nCalories 230\nTotal Fat 8g"
+    )
+    check("name: number/percent/serving lines never become the name", noTitleServing.name.isEmpty())
+    expectInt("name: fallback confidence stays 0", noTitleServing.nameConfidence, 0)
+
+    val longThenShort = OcrParser.parse(
+        "a".repeat(61) + "\n燕麦饼干\nNutrition Facts\nServing size 1 cup\nCalories 100"
+    )
+    expect("name: 61-char line rejected, next plausible title used", longThenShort.name, "燕麦饼干")
+
+    val onlyLong = OcrParser.parse("a".repeat(61) + "\nNutrition Facts\nServing size 1 cup\nCalories 100")
+    check("name: overlong only candidate -> blank", onlyLong.name.isEmpty())
+    expectInt("name: overlong only candidate -> confidence 0", onlyLong.nameConfidence, 0)
+
+    val noisy = OcrParser.parse("  ★ 燕麦饼干 ★  \nNutrition Facts\nServing size 1 cup\nCalories 100")
+    expect("name: leading/trailing punctuation noise trimmed", noisy.name, "燕麦饼干")
+
+    val meta = OcrParser.parse(
+        "配料：小麦粉、白砂糖\n燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦"
+    )
+    expect("name: ingredient line skipped", meta.name, "燕麦饼干")
+
+    val company = OcrParser.parse(
+        "XX食品有限公司\n燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦"
+    )
+    expect("name: company line skipped", company.name, "燕麦饼干")
+
+    val noDefault = OcrParser.parse("---\n123\n%%%\nServing size 1 cup\nCalories 100")
+    check("name: never invents a default product name", noDefault.name.isEmpty())
+    expectInt("name: no invented name confidence", noDefault.nameConfidence, 0)
+
+    // ---- 12. Merge/borrowing resistance and keyword aliases ----
+    val merged = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n" +
+            "能量 500kJ 蛋白质 6g 脂肪 3g 碳水化合物 20g\n"
+    )
+    expect("merged row: energy", merged.kcal, "119.5")
+    expect("merged row: protein", merged.protein, "6")
+    expect("merged row: fat", merged.fat, "3")
+    expect("merged row: carbs", merged.carbs, "20")
+
+    val missingProtein = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n蛋白质 脂肪 5g\n碳水化合物 20g"
+    )
+    check("merged line: protein does not borrow fat's grams", missingProtein.protein.isEmpty())
+    expect("merged line: fat still parsed from its own keyword", missingProtein.fat, "5")
+    expect("merged line: carbs still parsed", missingProtein.carbs, "20")
+
+    val missingCarbs = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n碳水化合物 膳食纤维 5g\n蛋白质 10g"
+    )
+    check("merged line: carbs does not borrow fiber's grams", missingCarbs.carbs.isEmpty())
+    expect("merged line: protein after carbs still parsed", missingCarbs.protein, "10")
+
+    val aliases = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n" +
+            "Protein 10 g 20%\nTotal Fat 4 g 6%\nTotal Carbohydrate 25 g 8%\n"
+    )
+    expect("alias: singular Protein", aliases.protein, "10")
+    expect("alias: Total Fat", aliases.fat, "4")
+    expect("alias: Total Carbohydrate", aliases.carbs, "25")
+
+    val aliases2 = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n" +
+            "Proteins 9 g\nFat 3 g\nCarbohydrates 21 g\nEnergy 418.4 kJ\n"
+    )
+    expect("alias: Proteins", aliases2.protein, "9")
+    expect("alias: Fat", aliases2.fat, "3")
+    expect("alias: Carbohydrates", aliases2.carbs, "21")
+    expect("alias: Energy kJ", aliases2.kcal, "100")
+
+    val chineseShort = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦\n蛋白 9克\n脂肪 3克\n碳水 21克"
+    )
+    expect("alias: bare 蛋白 fallback", chineseShort.protein, "9")
+    expect("alias: bare 碳水", chineseShort.carbs, "21")
+    expect("alias: 脂肪", chineseShort.fat, "3")
+
+    val qualifiers = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n" +
+            "蛋白质含量约为12.5克 21%\n脂肪 about 8 grams 10%\n碳水化合物 content: 56 g 19%"
+    )
+    expect("connector/qualifier: 蛋白质含量约为", qualifiers.protein, "12.5")
+    expect("connector/qualifier: about ... grams", qualifiers.fat, "8")
+    expect("connector/qualifier: content: ... g", qualifiers.carbs, "56")
+
+    val claim = OcrParser.parse(
+        "高蛋白燕麦饼干\nNutrition Facts\nServing size 30g\nCalories 120\nProtein 8g"
+    )
+    expect("claim word 高蛋白 is not treated as a protein row", claim.protein, "8")
+    expect("name survives a protein claim in the title", claim.name, "高蛋白燕麦饼干")
+
+    // ---- 13. Full-width typography and merged sub-row text ----
+    val fullWidth = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 １８００千焦 ２１％\n蛋白质 １２．５克 ２１％\n" +
+            "脂肪 ８．２克 １４％\n碳水化合物 ５６克 １９％"
+    )
+    expect("full-width digits/period: kJ energy converted", fullWidth.kcal, "430.21")
+    expect("full-width digits/period: protein", fullWidth.protein, "12.5")
+    expect("full-width digits/period: fat", fullWidth.fat, "8.2")
+    expect("full-width digits: carbs", fullWidth.carbs, "56")
+    check("full-width header still establishes PER_100_G", fullWidth.basis == OcrBasis.PER_100_G)
+
+    val mergedSubRows = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("Total Fat 8g Saturated Fat 1g Trans Fat 0g"),
+            OcrTextLine("Total Carbohydrate 37g Dietary Fiber 4g Total Sugars 12g"),
+            OcrTextLine("Protein 4g")
+        )
+    )
+    expect("merged sub-rows: total fat 8g (not the sub-row values)", mergedSubRows.fat, "8")
+    expect("merged sub-rows: total carbohydrate 37g (not fiber/sugars)", mergedSubRows.carbs, "37")
+    expect("merged sub-rows: protein 4g", mergedSubRows.protein, "4")
+
+    val transThenTotal = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\nTrans Fat 0g Total Fat 8g"
+    )
+    expect("merged sub-rows: Trans Fat skipped, following Total Fat used", transThenTotal.fat, "8")
+
+    val onlySubFats = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("Saturated Fat 1g"),
+            OcrTextLine("Trans Fat 0g"),
+            OcrTextLine("Polyunsaturated Fat 1g"),
+            OcrTextLine("Monounsaturated Fat 1g"),
+            OcrTextLine("饱和脂肪 1克"),
+            OcrTextLine("反式脂肪 0克"),
+            OcrTextLine("蛋白质 4g")
+        )
+    )
+    check("only saturated/trans/poly/mono fat rows: total fat stays blank", onlySubFats.fat.isEmpty())
+    expectInt("only sub-fat rows: fat confidence 0", onlySubFats.fatConfidence, 0)
+    expect("only sub-fat rows: protein still parsed", onlySubFats.protein, "4")
+
+    val onlySugarsAndFiber = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("Dietary Fiber 4g"),
+            OcrTextLine("Total Sugars 12g"),
+            OcrTextLine("Includes 10g Added Sugars 20%"),
+            OcrTextLine("脂肪 2克")
+        )
+    )
+    check("only fiber/sugars rows: total carbs stays blank", onlySugarsAndFiber.carbs.isEmpty())
+    expectInt("only fiber/sugars rows: carbs confidence 0", onlySugarsAndFiber.carbsConfidence, 0)
+    expect("only fiber/sugars rows: fat still parsed", onlySugarsAndFiber.fat, "2")
+
+    // ---- common Tesseract glyph confusion in kJ/kcal units (observed on a clean label) ----
+    val confusedKj = chineseEnergy("能量 1620干焦 19%")
+    expect("OCR 干焦 variant is matched as 千焦", confusedKj.kcal, "387.19")
+    val confusedKcal = chineseEnergy("能量 120干卡 6%")
+    expect("OCR 干卡 variant is matched as 千卡", confusedKcal.kcal, "120")
+
+    // ---- summary ----
+    println()
+    println("ocr parser: $passed passed, $failed failed")
+    if (failed > 0) {
+        println("OCR PARSER TESTS FAILED")
+        exitProcess(1)
+    }
+    println("OCR PARSER TESTS PASSED")
+}

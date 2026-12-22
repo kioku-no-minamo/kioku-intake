@@ -1,21 +1,22 @@
 # Kioku Intake · 記憶の水面
 
-**Kioku Intake**（`kioku-intake`，包名 `com.kiokunominamo.intake`）是一个纯离线、手动记录的每日摄入 Android App。界面使用 **Material 3 Expressive（M3E）**，与 Kioku Ledger 共用 [kioku-design](https://github.com/kioku-no-minamo/kioku-design) 设计内核。
+**Kioku Intake**（`kioku-intake`，包名 `com.kiokunominamo.intake`）是一个纯离线的每日摄入 Android App：手动记录，也可从营养标签图片识别草稿。界面使用 **Material 3 Expressive（M3E）**，与 Kioku Ledger 共用 [kioku-design](https://github.com/kioku-no-minamo/kioku-design) 设计内核。
 
 > 一个极简的离线摄入日志。数据仅保留于本设备。网络权限未声明。
 
-当前版本：**v0.1.0**（versionCode 1）。
+当前版本：**v0.2.0**（versionCode 2）。
 
-## 首版能力
+## 当前能力
 
 - **今日**：能量主结论、三大营养素进度、四餐明细、日期切换。
 - **摄入**：新建 / 编辑 / 删除；选择餐次与食物、调整份量、实时预览。
 - **食物库**：内置常见食物参考值与自定义食物管理。
 - **计划**：每日能量与蛋白质 / 碳水 / 脂肪目标。
 - **设置**：7 套主题、Dynamic Color、浅色 / 深色 / 跟随系统、AMOLED、中文 / English。
-- **离线**：SQLite 本地持久化；无账号、无网络、无第三方运行库。
+- **OCR（实验性）**：选择营养标签图片 → 本设备 Tesseract 离线识别 → 中英文营养字段解析为可编辑草稿 → 确认后保存为自定义食物并继续记录摄入。可信度低或缺失的字段明确标为「需确认」，绝不假装确定。详见 [docs/OCR.md](docs/OCR.md)。
+- **离线**：SQLite 本地持久化；无账号、无网络；OCR 使用内置 Tesseract4Android，图片与识别文本不离开设备。
 
-首版明确不含 OCR、条码、在线数据库、云同步、导出、统计图表与医疗建议。详见 [docs/PRODUCT.md](docs/PRODUCT.md)。
+v0.1 首版范围与验收见 [docs/PRODUCT.md](docs/PRODUCT.md)。当前仍不含条码、在线数据库、云同步、导出、统计图表与医疗建议。OCR 只处理营养标签，不是通用文档扫描仪。
 
 ## 设计与文案
 
@@ -33,10 +34,11 @@
 
 ```powershell
 git submodule update --init --recursive
+python tools\fetch_ocr_artifacts.py --check
 .\build.ps1
 ```
 
-默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.1.0.apk`。
+默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.2.0.apk`。AAR、四架构 `.so`、`eng` / `chi_sim` 模型均已 vendoring，构建不需要 Gradle，也不需要下载 OCR 依赖。
 
 Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 
@@ -45,6 +47,8 @@ Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 ```powershell
 .\shared\tools\test_design.ps1
 .\tools\test_intake.ps1
+.\tools\test_ocr_parser.ps1
+python tools\fetch_ocr_artifacts.py --check
 python tools\check_i18n.py
 python tools\check_m3e.py
 ```
@@ -55,7 +59,6 @@ python tools\check_m3e.py
 
 ## 许可
 
-[MIT License](LICENSE) · Copyright (c) 2026 kioku-no-minamo（記憶の水面）。字体、Material Symbols 等第三方资产见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[MIT License](LICENSE) · Copyright (c) 2026 kioku-no-minamo（記憶の水面）。字体、Material Symbols、Tesseract4Android 与 OCR 模型等第三方资产见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 GitHub：<https://github.com/kioku-no-minamo/kioku-intake>
-

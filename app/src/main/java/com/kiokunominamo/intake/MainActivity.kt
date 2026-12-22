@@ -2,7 +2,10 @@ package com.kiokunominamo.intake
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -27,8 +30,21 @@ import com.kiokunominamo.design.withAlpha
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS }
+internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN }
+
+internal sealed class ScanStatus {
+    data object Idle : ScanStatus()
+    data object Processing : ScanStatus()
+    data class Ready(
+        val draft: OcrDraft,
+        val rawText: String,
+        val meanConfidence: Int
+    ) : ScanStatus()
+    data class Failed(val error: OcrError) : ScanStatus()
+}
 
 class MainActivity : Activity() {
 
@@ -53,6 +69,11 @@ class MainActivity : Activity() {
     internal var editorSelectingFood: Boolean = true
     internal var editorQuery: String = ""
     internal var editorQuantity: String = "1"
+
+    internal var scanImage: Bitmap? = null
+    internal var scanStatus: ScanStatus = ScanStatus.Idle
+    private var scanGeneration: Int = 0
+    private val ocrExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var pageMotion: ValueAnimator? = null
 
@@ -138,6 +159,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         pageMotion?.cancel()
+        scanGeneration++
+        ocrExecutor.shutdownNow()
         store.close()
         super.onDestroy()
     }
@@ -196,6 +219,7 @@ class MainActivity : Activity() {
             Screen.PLAN -> buildPlanPage()
             Screen.FOODS -> buildFoodsPage()
             Screen.SETTINGS -> buildSettingsPage()
+            Screen.SCAN -> buildScanPage()
         }
         page.setBackgroundColor(c.surface)
         contentHost.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -226,7 +250,7 @@ class MainActivity : Activity() {
 
     private fun updateChrome() {
         nav.removeAllViews()
-        val showNav = screen != Screen.EDITOR
+        val showNav = screen != Screen.EDITOR && screen != Screen.SCAN
         nav.visibility = if (showNav) View.VISIBLE else View.GONE
         nav.setBackgroundColor(c.surfaceContainer)
         nav.setPadding(0, 0, 0, navInset)
@@ -348,6 +372,91 @@ class MainActivity : Activity() {
         else -> Meal.SNACK
     }
 
+    internal fun openEditorWithRecognizedFood(food: Food) {
+        editorEntryId = null
+        editorMeal = defaultMealForNow()
+        editorFood = food
+        editorSelectingFood = false
+        editorQuery = ""
+        editorQuantity = "1"
+        screen = Screen.EDITOR
+        render(true)
+    }
+
+    internal fun leaveOcr() {
+        scanGeneration++
+        screen = Screen.TODAY
+        render(true)
+    }
+
+    /** Launch the system document picker; no storage or camera permission is requested. */
+    internal fun startOcrPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_OCR_IMAGE)
+        } catch (e: Exception) {
+            toast(L.t("ocr_no_picker"))
+        }
+    }
+
+    @Deprecated("Framework activity result API for minSdk 26")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_OCR_IMAGE && resultCode == RESULT_OK) {
+            data?.data?.let { startOcr(it) }
+        }
+    }
+
+    /** Decode and recognize on one background worker; results are generation-guarded. */
+    internal fun startOcr(uri: Uri) {
+        val generation = ++scanGeneration
+        scanStatus = ScanStatus.Processing
+        screen = Screen.SCAN
+        render(true)
+        val appContext = applicationContext
+        ocrExecutor.submit {
+            try {
+                val bitmap = OcrImages.load(appContext, uri)
+                if (generation != scanGeneration || isDestroyed) {
+                    bitmap.recycle()
+                    return@submit
+                }
+                runOnUiThread {
+                    if (generation == scanGeneration && !isDestroyed) {
+                        if (scanImage !== bitmap) scanImage?.recycle()
+                        scanImage = bitmap
+                        render(false)
+                    } else if (generation != scanGeneration) {
+                        bitmap.recycle()
+                    }
+                }
+                val recognition = OcrEngine.recognize(appContext, bitmap)
+                val draft = OcrParser.parse(recognition.lines)
+                runOnUiThread {
+                    if (generation == scanGeneration && !isDestroyed) {
+                        scanStatus = ScanStatus.Ready(draft, recognition.text, recognition.meanConfidence)
+                        render(false)
+                    }
+                }
+            } catch (e: Throwable) {
+                val code = (e as? OcrException)?.code ?: OcrError.RECOGNITION_FAILED
+                android.util.Log.e("KiokuOcr", "OCR failed: $code", e)
+                runOnUiThread {
+                    if (generation == scanGeneration && !isDestroyed) {
+                        scanStatus = ScanStatus.Failed(code)
+                        render(false)
+                    }
+                }
+            }
+        }
+    }
+
     internal fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -359,6 +468,9 @@ class MainActivity : Activity() {
             Screen.EDITOR -> {
                 screen = Screen.TODAY
                 render(true)
+            }
+            Screen.SCAN -> {
+                leaveOcr()
             }
             else -> {
                 screen = Screen.TODAY
@@ -376,6 +488,10 @@ class MainActivity : Activity() {
             if (screen == Screen.TODAY && selectedEpochDay != nowDay) selectedEpochDay = nowDay
             render(false)
         }
+    }
+
+    private companion object {
+        const val REQUEST_OCR_IMAGE = 4201
     }
 }
 

@@ -222,7 +222,13 @@ internal fun MainActivity.buildTodayPage(): View {
             marginEnd = dp(Space.xl)
         }
     )
-    col.addView(hero, margin(bottom = Space.sectionGap))
+    col.addView(hero, margin(bottom = Space.m))
+    col.addView(
+        m3Button(L.t("ocr_action"), ButtonStyle.TONAL, c, R.drawable.ic_scan) {
+            startOcrPicker()
+        },
+        LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
+    )
 
     // -------- secondaryContainer nutrient summary, XLPlus 32 --------
     val nutrientCard = m3Card(c.secondaryContainer, Shape.XLPlus, Space.card + Space.xs).apply {
