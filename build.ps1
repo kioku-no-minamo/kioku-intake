@@ -45,6 +45,7 @@ $Kotlinc = Join-Path $KotlinHome "bin\kotlinc.bat"
 $StdLib = Join-Path $KotlinHome "lib\kotlin-stdlib.jar"
 $Keystore = Join-Path $Toolchain "keystore\debug.keystore"
 $OcrAar = Join-Path $Proj "third_party\ocr\rapidocr-android-onnx-1.3.0.aar"
+$BarcodeJar = Join-Path $Proj "third_party\barcode\zxing-core-3.5.3.jar"
 
 $Manifest = Join-Path $Proj "app\src\main\AndroidManifest.xml"
 $ResDir = Join-Path $Proj "app\src\main\res"
@@ -124,7 +125,8 @@ foreach ($tool in @(
         @{ Name = "kotlinc"; Path = $Kotlinc },
         @{ Name = "kotlin-stdlib.jar"; Path = $StdLib },
         @{ Name = "debug.keystore"; Path = $Keystore },
-        @{ Name = "RapidOCR Android AAR"; Path = $OcrAar })) {
+        @{ Name = "RapidOCR Android AAR"; Path = $OcrAar },
+        @{ Name = "ZXing core barcode jar"; Path = $BarcodeJar })) {
     if (-not (Test-Path $tool.Path)) {
         throw "missing $($tool.Name): $($tool.Path)  (see README > Windows build)"
     }
@@ -210,7 +212,7 @@ Push-Location $Proj
 try {
     Invoke-Tool -Exe $Kotlinc -LogName "kotlinc" -Arguments (@(
             "-jvm-target", "17", "-nowarn",
-            "-classpath", "$Platform;$classesDir;$StdLib;$ocrJar",
+            "-classpath", "$Platform;$classesDir;$StdLib;$ocrJar;$BarcodeJar",
             "-d", $classesDir
         ) + $ktFiles) -EchoOnSuccess | Out-Null
 } finally {
@@ -245,7 +247,7 @@ try {
 
 Invoke-Tool -Exe (Join-Path $BT "d8.bat") -LogName "d8" -Arguments @(
         "--release", "--min-api", "$MinSdk", "--lib", $Platform,
-        "--output", $dexDir, $classesJar, $StdLib, $ocrJar
+        "--output", $dexDir, $classesJar, $StdLib, $ocrJar, $BarcodeJar
     ) -EchoOnSuccess | Out-Null
 
 # ------------------------------------------------------------------ package

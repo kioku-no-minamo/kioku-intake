@@ -22,6 +22,7 @@ private fun OcrError.localizedMessage(): String = when (this) {
     OcrError.MODEL_COPY_FAILED -> L.t("ocr_error_model")
     OcrError.ENGINE_INIT_FAILED -> L.t("ocr_error_engine")
     OcrError.RECOGNITION_FAILED -> L.t("ocr_error_recognition")
+    OcrError.WORKER_FAILED -> L.t("ocr_error_worker")
 }
 
 private fun MainActivity.ocrPreview(bitmap: Bitmap, maxHeightDp: Float): View {
@@ -169,7 +170,54 @@ internal fun MainActivity.buildScanPage(): View {
                 },
                 LinearLayout.LayoutParams(MATCH, WRAP)
             )
+            val noticeKeys = listOf(
+                OcrNotice.MULTIPLE_TABLES to "ocr_notice_multiple_tables",
+                OcrNotice.ROTATED_FOR_OCR to "ocr_notice_rotated",
+                OcrNotice.TEXT_REPAIRED to "ocr_notice_repaired",
+                OcrNotice.INFERRED_FROM_ROW to "ocr_notice_inferred"
+            )
+            for ((notice, key) in noticeKeys) {
+                if (notice in draft.notices) {
+                    reviewCard.addView(
+                        txt(L.t(key), TypeRole.BodyMedium.size, c.onSecondaryContainer, medium = true).apply {
+                            setPadding(0, dp(Space.s), 0, 0)
+                        },
+                        LinearLayout.LayoutParams(MATCH, WRAP)
+                    )
+                }
+            }
             col.addView(reviewCard, margin(bottom = Space.sectionGap))
+
+            val barcodeCard = m3Card(c.surfaceContainerLow, Shape.XL, Space.card)
+            barcodeCard.addView(
+                txt(L.t("ocr_barcode_title"), TypeRole.LabelLarge.size, c.onSurfaceVariant, heavy = true)
+            )
+            val barcode = status.barcode
+            if (barcode != null) {
+                barcodeCard.addView(
+                    txt(barcode.value, TypeRole.HeadlineSmall.size, c.onSurface, heavy = true).apply {
+                        setTextIsSelectable(true)
+                        setPadding(0, dp(Space.xs), 0, 0)
+                    },
+                    LinearLayout.LayoutParams(MATCH, WRAP)
+                )
+                barcodeCard.addView(
+                    txt(
+                        L.t("ocr_barcode_format", barcode.displayFormat),
+                        TypeRole.BodySmall.size,
+                        c.onSurfaceVariant
+                    ).apply { setPadding(0, dp(Space.xs), 0, 0) },
+                    LinearLayout.LayoutParams(MATCH, WRAP)
+                )
+            } else {
+                barcodeCard.addView(
+                    txt(L.t("ocr_barcode_none"), TypeRole.BodyMedium.size, c.onSurfaceVariant).apply {
+                        setPadding(0, dp(Space.xs), 0, 0)
+                    },
+                    LinearLayout.LayoutParams(MATCH, WRAP)
+                )
+            }
+            col.addView(barcodeCard, margin(bottom = Space.sectionGap))
 
             col.addView(
                 m3SectionHeader(L.t("ocr_edit_fields"), "", c),

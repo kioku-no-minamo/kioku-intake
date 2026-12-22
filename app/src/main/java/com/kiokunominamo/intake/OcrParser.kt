@@ -32,7 +32,10 @@ data class OcrDraft(
     val proteinConfidence: Int,
     val carbsConfidence: Int,
     val fatConfidence: Int,
-    val basis: OcrBasis = OcrBasis.UNKNOWN
+    val basis: OcrBasis = OcrBasis.UNKNOWN,
+    val notices: Set<OcrNotice> = emptySet(),
+    /** True only when the text followed an explicit product/food-name field label. */
+    val nameExplicit: Boolean = false
 ) {
     /** Number of nonblank fields among the six editable fields (name, serving, kcal, protein, carbs, fat). */
     fun presentCount(): Int =
@@ -186,6 +189,16 @@ object OcrParser {
             "questions?|customer\\s+service|customer\\s+care|serving\\s+suggestion)(?![a-z])"
     )
 
+    private val EXPLICIT_NAME_REGEX = Regex(
+        "食品名[称秤修祢祢]?|产品品名|产品名称|食品品名|产品名|(?i:product\\s*name|food\\s*name)"
+    )
+    private val NAME_STOP_REGEX = Regex(
+        "产品类型|配料表?|食品生产许可|生产许可证|产品标准|执行标准|净含量|净重|规格|保质期|" +
+            "贮存条件|储存条件|贮藏条件|贮存方法|储存方法|保存方法|保质期|生产日期|食用方法|" +
+            "产地|委托方|受托方|生产商|生产厂家|生产者|经销商|代理商|致敏|过敏原|温馨提示|" +
+            "服务热线|联系方式|地址|电话|邮编|网址|[●■•◆★|│]"
+    )
+
     /** Words that can make up a pure quantity / serving-size line such as "100 g" or "1 cup (240 ml)". */
     private val QUANTITY_WORDS = listOf(
         "tablespoons", "tablespoon", "teaspoons", "teaspoon", "tablespoons", "milliliters",
@@ -245,12 +258,20 @@ object OcrParser {
 
         var name = ""
         var nameConfidence = 0
+        var nameExplicit = false
         if (hasLabelEvidence) {
-            for (i in 0 until tableStart) {
-                val candidate = nameCandidate(parsed[i]) ?: continue
-                name = candidate
-                nameConfidence = parsed[i].confidence
-                break
+            val explicit = explicitName(parsed)
+            if (explicit != null) {
+                name = explicit.first
+                nameConfidence = explicit.second
+                nameExplicit = true
+            } else {
+                for (i in 0 until tableStart) {
+                    val candidate = nameCandidate(parsed[i]) ?: continue
+                    name = candidate
+                    nameConfidence = parsed[i].confidence
+                    break
+                }
             }
         }
 
@@ -358,7 +379,8 @@ object OcrParser {
             proteinConfidence = proteinConfidence,
             carbsConfidence = carbsConfidence,
             fatConfidence = fatConfidence,
-            basis = basis
+            basis = basis,
+            nameExplicit = nameExplicit
         )
     }
 
@@ -487,6 +509,30 @@ object OcrParser {
         if (candidate.length < NAME_MIN || candidate.length > NAME_MAX) return null
         if (candidate.none { it.isLetter() }) return null
         return candidate
+    }
+
+    /**
+     * Prefer an explicitly labelled product name ("食品名称", "产品品名", …). Labels often
+     * put this on the same OCR line as ingredients/product type, so stop at the next field.
+     * v0.3.0 took the first non-metadata title; that selected brand logos, directions and even
+     * ingredient continuations as high-confidence names.
+     */
+    private fun explicitName(lines: List<ParsedLine>): Pair<String, Int>? {
+        for (line in lines) {
+            val marker = EXPLICIT_NAME_REGEX.find(line.display) ?: continue
+            val tail = line.display.substring(marker.range.last + 1)
+            var start = 0
+            while (start < tail.length && !tail[start].isLetterOrDigit()) start++
+            if (start >= tail.length) continue
+            val rest = tail.substring(start)
+            val stop = NAME_STOP_REGEX.find(rest)?.range?.first ?: rest.length
+            val candidate = trimNameNoise(rest.substring(0, stop))
+            if (candidate.length !in NAME_MIN..NAME_MAX) continue
+            if (candidate.none { it.isLetter() }) continue
+            if (isMetadataLine(ParsedLine(candidate, buildWork(candidate.lowercase()), buildWork(candidate.lowercase()).replace(" ", ""), line.confidence))) continue
+            return candidate to line.confidence
+        }
+        return null
     }
 
     private fun trimNameNoise(text: String): String {
@@ -654,22 +700,23 @@ object OcrParser {
             if (field == MacroField.FAT && isDisqualifiedFat(work, start, matched)) continue
             if (field == MacroField.PROTEIN && isProteinClaimOrIngredient(work, start, matched)) continue
             val segmentEnd = nextBoundary(work, end)
-            val number = NUMBER_REGEX.find(work, end) ?: continue
-            if (number.range.first >= segmentEnd) continue
-            val gap = parseGap(work.substring(end, number.range.first)) ?: continue
-            val raw = number.value
-            if (raw.startsWith("-")) return null
-            if (raw.length > MAX_NUMBER_LENGTH) return null
-            val numberEnd = number.range.last + 1
-            val unit = unitAfter(work, numberEnd, segmentEnd)
-            val value: String? = when {
-                unit == UnitKind.GRAM -> normalizeUnsignedDecimal(raw)
-                unit != null -> null
-                nextNonSpace(work, numberEnd, segmentEnd) == '%' -> null
-                gap.headerUnit == UnitKind.GRAM -> normalizeUnsignedDecimal(raw)
-                else -> null
+            for (number in NUMBER_REGEX.findAll(work, end)) {
+                if (number.range.first >= segmentEnd) break
+                val raw = number.value
+                if (raw.startsWith("-")) return null
+                if (raw.length > MAX_NUMBER_LENGTH) return null
+                val gap = parseGap(work.substring(end, number.range.first)) ?: continue
+                val numberEnd = number.range.last + 1
+                val unit = unitAfter(work, numberEnd, segmentEnd)
+                val value: String? = when {
+                    unit == UnitKind.GRAM -> normalizeUnsignedDecimal(raw)
+                    unit != null -> null
+                    nextNonSpace(work, numberEnd, segmentEnd) == '%' -> null
+                    gap.headerUnit == UnitKind.GRAM -> normalizeUnsignedDecimal(raw)
+                    else -> null
+                }
+                if (value != null) return value
             }
-            return value
         }
         return null
     }

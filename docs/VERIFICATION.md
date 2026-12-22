@@ -1,28 +1,10 @@
 # kioku-intake · 验证记录
 
-环境：Windows，android-37.0 / build-tools 36.0.0，kotlinc 2.4.21，JRE 25；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，1080×2400，420dpi，x86_64）。
+环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
-## v0.3.0 · RapidOCR 修复真实瓶照
+## v0.4.0 · P0/P1 + 离线条码
 
-最终产物：**`KiokuIntake-0.3.0.apk`，51,106,667 bytes**，SHA-256 `17027D56EF7EC2D5F755ACA49F16B021A0222FB9799B167478E7E3978CF36BB0`。`apksigner verify` v2/v3 通过；`aapt2 dump permissions` 只有 package 行，无任何 uses-permission；versionCode 3 / versionName 0.3.0，targetSdk 36。
-
-### 问题与修复证据
-
-v0.2.0（Tesseract）在用户真实瓶照上：**0 fields found, 6 need review, mean confidence 38%**，确认不可用。本地用 Tesseract 5.4 CLI 对原图/营养表裁剪/灰度/自动对比度/锐化/2×/3×/fast/best 模型 sweep：合成图可读，但这张瓶照中文行名仍大量误读、零值缺失，7.0g 被读成 70g，故不是单纯缺预处理。v0.3.0 改用 RapidOCR Android ONNX（PaddleOCR PP-OCRv3）并移除 Tesseract。
-
-RapidOCR 对整张用户原图（非手工裁剪，`IMG20261221224853.jpg` 的工作区副本）在模拟器实机 app 内识别：约 9–10 秒返回，然后经锚点行重组与解析：
-
-| 锚点行（行置信度） | 来源要点 | App 草稿字段 |
-| --- | --- | --- |
-| `能量 119kJ 1%`（81） | RapidOCR 检测到能量锚点、119kJ 数值框；kJ→kcal | Energy `28.44`，已识别 |
-| `蛋白质 0g 0%`（58） | 数值 token `0g` 置信度低 → 行最低分 | Protein `0` + Review |
-| `脂肪 0g 0%`（58） | OCR 把 0g 读成 `bo`，宏量零克容错规范为 `0g`，仍保留低置信度 | Fat `0` + Review |
-| `碳水化合物 7.0g 2%`（71） | 正确的右栏锚点与 7.0g 数值框，未混入 6.9g 糖子行 | Carbs `7`，已识别 |
-| `每100mL` header | 表头单独保留，不被并入能量行 | Serving `100 ml`，已识别 |
-
-- 最终 APK 复测 Hero：**5 fields found, 3 need review，Mean confidence 61%**。Name 留空 + Review（低分促销/装饰文本 `圆乐`44、`6`75、`15`73 被丢弃或作为独立原文，不冒充商品名）；Serving `100 ml`；Energy `28.44`；Protein `0` Review；Carbs `7`；Fat `0` Review。真值对照标签：每100mL 119kJ、蛋白质0g、脂肪0g、碳水7.0g — **4/4 宏量字段值正确预填**。
-- 填 Name=`IcedGrapefruitTea` 后 Save and log intake → Editor 已选中 OCR 食物，预览 28.4 kcal / Protein 0 g / Carbs 7 g / Fat 0 g / Per serving 100 ml；Save intake → Today 合计 415.6 kcal（既有 OriginalOats 387.19 + 本次 28.44）、2 entries、1,584.4 remaining。升级到最终 v0.3.0 `install -r` 后数据保留（415.6 / 2 entries），再次用同一真实原图 OCR 得到一致字段。
-- 最终构建 `adb logcat -d | grep KiokuOcrRaw` = **0**（调试原始框日志已删除）；`AndroidRuntime:E`、`libc:F` 无崩溃。识别文本只在 Activity 内存，不写日志/DB/缓存。
+最终产物：**`KiokuIntake-0.4.0.apk`，51,360,619 bytes**，SHA-256 `8D289032DF5DD2812995DEE1E142A2B4711ED53E8F5983B25565ADA559ABA1DF`；apksigner v2/v3通过；`aapt2 dump permissions` 只有 package 行（零权限）；versionCode4 / versionName0.4.0，targetSdk36；manifest为私有`.OcrWorkerProvider`声明 `process=":ocr"`、`exported=false`、authority `com.kiokunominamo.intake.ocrworker`；无`OcrBenchActivity`/测试harness。
 
 ### 自动检查
 
@@ -30,25 +12,76 @@ RapidOCR 对整张用户原图（非手工裁剪，`IMG20261221224853.jpg` 的�
 | --- | --- |
 | kioku-design | 29 passed，0 failed |
 | Intake domain | 49 passed，0 failed |
-| OCR parser + `RapidOcrRows`（`tools/test_ocr_parser.ps1`） | **340 passed，0 failed**；含真实瓶照 RapidOCR 框坐标/置信度回归：能量119kJ→28.44、蛋白0g、脂肪`bo`→0g、碳水7.0g、低分字段 flagged、促销词不附着营养行；含英文 FDA 子行跳过、低置信度、kJ换算等 |
-| `check_i18n.py` | UI 161/161 key、食物 24/24 key 对齐；占位符一致；无第二人称/感叹号/emoji；Noto SC 覆盖全部 L.kt 非 ASCII |
-| `check_m3e.py` | 19 个 Kotlin 文件；每页唯一 hero；无 AndroidX/Compose/Gradle；39 个 Rounded `ic_*.xml`；manifest 零 permission |
-| `fetch_ocr_artifacts.py --check` | RapidOcrAndroidOnnx AAR SHA-256 `735efdaeb7e43591eeabbb52d34064dea68aa0fcfc4554d04a0bfe44334e6e18`；Apache-2.0 许可文件存在 |
-| `build.ps1` | 24 个 Kotlin 源（19 App + 5 shared），112 个 class；APK 构建/签名成功 |
-| APK packaging | 8 个 native `.so`：每个 ABI（arm64-v8a / armeabi-v7a / x86 / x86_64）含 `libonnxruntime.so` + `libRapidOcr.so`；assets 为 `ch_PP-OCRv3_det_infer.onnx`(2,432,880)、`ch_PP-OCRv3_rec_infer.onnx`(10,690,752)、`ch_ppocr_mobile_v2.0_cls_infer.onnx`(585,532)、`ppocr_keys_v1.txt`(26,249)；无 Tesseract 资产 |
+| OCR parser + layout + repair + policy（`tools/test_ocr_parser.ps1`） | **368 passed，0 failed**（v0.3为340） |
+| `check_i18n.py` | UI **169/169** key pairs、食物24/24、占位符一致、无第二人称/感叹号/emoji、Noto SC覆盖 |
+| `check_m3e.py` | **24 Kotlin files**；每页唯一hero；共享token/spring；无AndroidX/Compose/Gradle；39 Rounded drawable；零权限 |
+| `fetch_ocr_artifacts.py --check` | RapidOCR AAR hash通过；ZXing core 3.5.3 JAR hash通过；许可存在 |
+| icons | 36 vector XML形状/24dp/960 viewport/路径校验通过 |
+| `build.ps1` | 29源文件（24 App +5 shared；不含临时harness），132 class；构建/签名成功 |
 
-### v0.3.0 边界
+新增纯测试覆盖：真实瓶照坐标仍为单表两列；合成左右双表 -> tableCount2/ambiguous、primary只取左表、raw保留两表；显式食品名称优先并清掉品牌logo启发式；多表所有置信度≤64且加通知；`4.69→4.6g`、`08→0g`、`刃57.3→57.3`、`手焦→千焦`、`OkJ→0kJ`；R008第二克值恢复但仅在非多表/饱和脂肪行存在/置信度≤64时；横放垃圾数值证据0触发旋转。
 
-- 只实测一张真实瓶照（用户给的这张）；没有多品牌/多光照准确率统计。OCR 仍可能误读，Review 标记与人工核对必须保留。
-- 瓶身真实产品名在营养表下方，目前名称只从表上方候选，故需手动填；促销 logo 不会被误当名称。营养值与份量基准自动预填正确。
-- 只解析能量/蛋白质/碳水/脂肪；糖、钠、维生素识别到了也不会作为总营养写入。无相机/裁剪，只从系统文档选择器选图。全程离线，无 INTERNET 权限。
-- RapidOCR 原生引擎/模型驻留进程、无显式 release API；输入/标注 Bitmap 生命周期按 Activity/GC 管理；退出后旧后台结果由 generation 丢弃。
+### GB28050 curated106 前后对比（Android实际运行）
 
-## v0.2.0 · Tesseract OCR（已被 v0.3.0 取代，勿作为真实照片可用版本）
+同一批图、同一临时harness调用正式代码的 `OcrWorkerClient.recognizeBest → OcrLineRepair → OcrParser → OcrResultPolicy → OcrValueRecovery`。原始逐图新结果：`shots/ocr_benchmark/ocr_bench_v040.jsonl`；旧结果：`ocr_bench_106.jsonl`（均gitignore、含OCR原文）。人工真值仍见 `real16_ground_truth.json`，R016新增alternate_valid左表。
 
-v0.2.0 APK：27,706,603 bytes，SHA-256 `9691EA5133A05C91764D0A3700A9D7819D6CBF51C5303A4CC6A7C46E2E630530`，提交 `5a470c1`。自动测试当时 325 passed，并在**合成的清晰标签**上成功（英文6/6、中文5/6），但真实瓶照实测 0/6、38%，因此 v0.3.0 替换引擎并撤回其可用性声明。历史 APK 本地已删除，Tesseract AAR/traineddata/许可已从工作树移除；仅保留历史提交与变更记录。
+| 指标 | v0.3.0 | v0.4.0 |
+| --- | ---: | ---: |
+| 106张有返回 | 105 | **106**（M003不再OOM） |
+| 单一UI/测试父进程连续运行 | 第3张M003被LMK杀；同进程M001后630MB、M002后1,158MB | **106张同一父进程完成**，RSS after首次126.9MB、末次130.8MB、最大142.8MB（before首次113.6、末次128.9） |
+| 四宏量字段全非空（总格数） | 399/424 | **406/424** |
+| 四宏量全非空且全conf≥65 | 83/105有返回 | 75/106（多表/修复/推断/低倍覆盖被更保守标Review） |
+| 六字段齐全可过校验 | 74 | 55（名称收紧后少猜） |
+| Review=0 | 69 | 44 |
+| 多表结果 | R016未标Review且混表/高置信错值 | **10张带MULTIPLE_TABLES；ambiguous组所有可见字段≤64 Review** |
+| 时间ms（含worker冷启动/重试） | mean3093/median2645/max7459 | mean3865/median2750/**max20153**（缺字段图可能多跑detail/compact；正常一张约2–5s；原瓶照实测15.4s含barcode遍历） |
+| 条码 | 无 | **31/106解码**：EAN-13 18、UPC-E 13 |
 
-## v0.1.0 · 基础功能回归（历史）
+v0.4总体字段非空（106张）：name58/106（严格仅显式字段，另53≥65）、serving106、kcal103、protein99、carbs102、fat102。主数值覆盖没有靠猜测提高；名称减少是刻意：旧版错误名称包括品牌、配料续行、保质期和横放乱码。
 
-- shared 设计测试29、domain49通过；真实模拟器手工验证新增/编辑/删除/重启持久化/日期隔离/自定义食物/计划校验/7主题与AMOLED/语言切换/i18n/M3E/签名零权限。v0.1.0 APK 10,788,617 bytes，SHA-256 `A4805CBF02D63CA194C7851189C6179C28200BE6754911FDDD3A35F05666FEB5`，提交 `0803d88`。
-- 未在实体手机做完整回归；模拟器 API37 x86_64。无 AndroidX/Compose/Gradle；OCR 之外的领域逻辑与 UI 设计约束保持不变。
+### 严格实拍16张 · 人工逐格判分
+
+真值：v0.3人工从标签抄录；R016两张表分别为：左肉松表 2254kJ/21.6g蛋白/17.5g碳水/40.2g脂肪，右鱼松表 2198kJ/19.3g/24.1g/36.3g。v0.4对R016只采用左表且全部Review；左右表均可作为一致答案，不能把左表正确数字判错。
+
+| 字段 | v0.3 正确/缺失/错填 | v0.4 正确/缺失/错填 |
+| --- | --- | --- |
+| 能量 kcal | 15 / 1 / 0 | **16 / 0 / 0** |
+| 蛋白质 | 14 / 2 / 0 | **15 / 1 / 0** |
+| 碳水 | 13 / 2 / 1 | **16 / 0 / 0** |
+| 脂肪 | 11 / 4 / 1 | **16 / 0 / 0** |
+| 合计 | 53 / 9 / 2（82.8%） | **63 / 1 / 0（98.4%）** |
+
+- v0.4四项全对 **15/16**；唯一缺失R003蛋白质9.5g（OCR完全未识别该行，不反算猜测，空值Review）。所有已提取的63个数格均与对应标签一致，**错误0**。
+- 高置信（≥65）数值格46个，人工核对 **46/46正确**（v0.3为47/49，其中R016两个高置信错值）。17个正确格因修复/推断/OCR低分仍保守Review。
+- `Review=0`仅R010/R012，两张人工核对名称/份量/四宏量全对；v0.3 Review=0有5个，其中R016错误、R001名称错。多表R016现在 `5 fields found,6 need review`，banner说明仅用最左表；所有可见字段Review。
+- 名称：v0.4自动保留7个——R009/R010玫瑰有机红糖、R011/R012生姜有机红糖、R013/R014有机红糖、R015桂圆抱莲子；人工核对均正确。其余9个留空Review，不再把滇二娃品牌/配料/日期当完整商品名。
+
+逐项修复证据（最终代码实际App界面/worker结果）：
+
+- **内存/大图**：连续worker结束后父进程RSS不累计；M003成功 `tableCount2/ambiguous`，四项宏量+serving共5项非空，全部Review；旧版独立识别即2.92GB被LMK。
+- **多表**：R016输出左表 kcal538.72(=2254kJ)/protein21.6/carbs17.5/fat40.2，全部64 Review，通知 `MULTIPLE_TABLES`；旧版混入右表糖16.3/饱和脂肪5.5。M001–M005全部 `MULTIPLE_TABLES` 且无非Review字段。
+- **方向**：R013最终 **6 fields found,1 need review**，名称有机红糖、100g、375kcal、蛋白2.4、碳水89.9、脂肪0（Review），通知 `ROTATED_FOR_OCR`，预览同一瓶身已转正；最终App截图 `shots/final04_r013_top.png`。首遍原图无数字，自动尝试90°后成功。
+- **漏字段**：R002 `脂肪4.69→4.6g` 正确Review；R004备用compact遍得到`脂肪08→0g`正确Review；R007碳水55.6正确；R008从蛋白行第二克值恢复脂肪47.1 Review并通知`INFERRED_FROM_ROW`；D030能量286.09（1197千焦）恢复；D038碳水57.3恢复；D061脂肪0补全；D066能量/脂肪0恢复。R003 energy/carbs/fat恢复，仅protein仍缺；D044两个零宏量仍无值Review，不从NRV猜。
+- **名称**：最终App对R013/ R016验证；见上7个实拍名称。旧版高置信品牌/配料名称不再自动采用。
+
+### 条码实测
+
+- 同批106运行中31张返回条码：EAN-13 18、UPC-E 13。真实组：R009/R010 `6977111933357`，R013/R014 `6977111933364`，R015 `6979059891195`（EAN-13）；R016 `04822158`（UPC-E）。最终App对R013界面显示条码6977111933364/EAN-13，文字可选中；R016界面显示04822158/UPC-E，并与多表警告同时出现。截图 `final04_r016_top.png`、`final04_r013_top.png`。
+- 原用户瓶照 `bottle_original_photo.jpg`：条码未解码（照片裁切只余部分条码，不猜）；OCR仍得到Serving100ml、Energy28.44、Protein0(Review)、Carbs7、Fat0(Review)，mean61，tables1。`shots/ocr_benchmark/user_v040.jsonl`。
+- 条码格式带校验（ZXing EAN/UPC校验位），但这31只是“解出数”，数据集没有人工条码真值，未报召回率/总体准确率；已人工目视核对R013包装数字与结果一致。
+
+### 最终App实际流程（非harness）
+
+`install -r KiokuIntake-0.4.0.apk` 升级后Today数据保留（415.6kcal/2 entries，来自前轮OCR瓶品记录）；从系统DocumentsUI选择真实GB照片，前台通过私有provider冷启动`:ocr`，返回后worker进程消失。R016测试：hero 5 found/6 review、mean74、多表英文警告、条码卡04822158、Name空Review、Serving/Energy/Protein/Carbs/Fat全部Review且值正确（见截图）。R013测试：hero6 found/1 review、mean76、旋转通知、条码卡6977111933364、六字段结果（见上）。`adb logcat -d -s AndroidRuntime:E libc:F DEBUG:F`无crash；未写原始OCR调试日志。
+
+### v0.4边界
+
+- 实拍数值判分仅16张，设计图79张无逐格真值，不报设计图准确率；106张是筛选压力集而非生产分布。
+- 自动名称保守到只覆盖7/16实拍；真实商品名未被明确标注/OCR丢失时留空。未引入人工表选择UI（固定最左表+全Review）；最慢重试达20s；未在实体手机全量跑。
+- 条码仅展示不写数据库/不联网；只尝试EAN/UPC/Code128；原瓶照裁切条码为未检出，不是已解码后验证错误。
+
+## 历史记录
+
+- v0.3.0 RapidOCR修复单瓶：提交`c215908`，APK `KiokuIntake-0.3.0.apk` 51,106,667 bytes，SHA-256 `17027D56EF7EC2D5F755ACA49F16B021A0222FB9799B167478E7E3978CF36BB0`。GB28050复测见 [OCR_BENCHMARK_GB28050.md](OCR_BENCHMARK_GB28050.md)；其P0/P1缺陷由v0.4处理。
+- v0.2.0 Tesseract：27,706,603 bytes，SHA-256 `9691EA…30530`，提交`5a470c1`；合成清晰图可用但真实瓶照0字段/38%，已撤回可用性声明。
+- v0.1.0：10,788,617 bytes，SHA-256 `A4805CBF…66FEB5`，提交`0803d88`；shared29/domain49及模拟器基础回归通过。

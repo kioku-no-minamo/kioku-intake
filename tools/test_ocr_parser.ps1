@@ -27,6 +27,9 @@ if (-not (Test-Path $stdlib)) { throw "kotlin-stdlib not found: $stdlib" }
 $sources = @(
     (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\OcrParser.kt"),
     (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\RapidOcrRows.kt"),
+    (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\OcrResultPolicy.kt"),
+    (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\OcrLineRepair.kt"),
+    (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\OcrValueRecovery.kt"),
     (Join-Path $root "tools\OcrParserTest.kt")
 )
 foreach ($s in $sources) { if (-not (Test-Path $s)) { throw "missing source: $s" } }

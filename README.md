@@ -4,7 +4,7 @@
 
 > 一个极简的离线摄入日志。数据仅保留于本设备。网络权限未声明。
 
-当前版本：**v0.3.0**（versionCode 3）。
+当前版本：**v0.4.0**（versionCode 4）。
 
 ## 当前能力
 
@@ -13,10 +13,11 @@
 - **食物库**：内置常见食物参考值与自定义食物管理。
 - **计划**：每日能量与蛋白质 / 碳水 / 脂肪目标。
 - **设置**：7 套主题、Dynamic Color、浅色 / 深色 / 跟随系统、AMOLED、中文 / English。
-- **OCR（离线）**：选择营养标签图片 → 本设备 RapidOCR / PaddleOCR PP-OCRv3 检测识别 → 几何重组营养表行 → 中英文营养字段解析为可编辑草稿 → 确认后保存为自定义食物并继续记录摄入。可信度低或缺失的字段明确标为「需确认」，绝不假装确定。真实瓶照实测可正确预填能量、蛋白质、碳水、脂肪四项，详见 [docs/OCR.md](docs/OCR.md)。
-- **离线**：SQLite 本地持久化；无账号、无网络；OCR 使用内置 RapidOcrAndroidOnnx 1.3.0（ONNX Runtime + PP-OCRv3 模型），图片与识别文本不离开设备。
+- **OCR（离线）**：选择营养标签图片 → 本设备 RapidOCR / PaddleOCR PP-OCRv3 检测识别 → 按表列隔离、重组营养行 → 中英文营养字段解析为可编辑草稿 → 确认后保存为自定义食物并继续记录摄入。每张扫描在独立短命工作进程中运行，横放标签自动转正，多表页面仅采用最左表且全部标「需确认」；自动名称只采用明确的食品名称/产品名称字段。真实瓶照四项宏量全部正确，详见 [docs/OCR.md](docs/OCR.md)。
+- **商品条形码（离线）**：同一张图片在设备上解码 **EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128**，在结果页显示可选择的数字与格式；使用 ZXing core 3.5.3，带校验的条码格式才返回。当前只在扫描结果展示，不写入食物数据库。原瓶照条码被裁切时不会猜测。
+- **离线**：SQLite 本地持久化；无账号、无网络；OCR 使用内置 RapidOcrAndroidOnnx 1.3.0（ONNX Runtime + PP-OCRv3 模型），条码使用内置 ZXing。图片、识别文本与条码不离开设备。
 
-v0.1 首版范围与验收见 [docs/PRODUCT.md](docs/PRODUCT.md)。当前仍不含条码、在线数据库、云同步、导出、统计图表与医疗建议。OCR 只处理营养标签，不是通用文档扫描仪。
+v0.1 首版范围与验收见 [docs/PRODUCT.md](docs/PRODUCT.md)。当前仍不含在线数据库、云同步、导出、统计图表与医疗建议。OCR 面向食品标签营养表与商品条码，不是通用文档扫描仪；条码仅提取，不做商品联网查询。
 
 ## 设计与文案
 
@@ -38,7 +39,7 @@ python tools\fetch_ocr_artifacts.py --check
 .\build.ps1
 ```
 
-默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.3.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）已 vendoring，构建不需要 Gradle，也不需要下载 OCR 依赖。
+默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.4.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖。
 
 Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 
@@ -59,6 +60,6 @@ python tools\check_m3e.py
 
 ## 许可
 
-[MIT License](LICENSE) · Copyright (c) 2026 kioku-no-minamo（記憶の水面）。字体、Material Symbols、RapidOcrAndroidOnnx、ONNX Runtime 与 PaddleOCR 模型等第三方资产见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[MIT License](LICENSE) · Copyright (c) 2026 kioku-no-minamo（記憶の水面）。字体、Material Symbols、RapidOcrAndroidOnnx、ONNX Runtime、PaddleOCR 模型与 ZXing 等第三方资产见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 GitHub：<https://github.com/kioku-no-minamo/kioku-intake>

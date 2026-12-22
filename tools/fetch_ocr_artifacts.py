@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Fetch / verify the pinned offline OCR artifact.
+"""Fetch / verify the pinned offline OCR and barcode artifacts.
 
   third_party/ocr/rapidocr-android-onnx-1.3.0.aar
     RapidOcrAndroidOnnx 1.3.0 (Apache-2.0), a self-contained Android library:
       - Java/Kotlin wrapper classes
       - ONNX Runtime + libRapidOcr native libraries for 4 ABIs
       - PaddleOCR PP-OCRv3 det/rec + v2 cls models and ppocr_keys_v1.txt
+  third_party/barcode/zxing-core-3.5.3.jar
+    ZXing core 3.5.3 (Apache-2.0), pure-Java EAN/UPC/Code128 decoding.
 
 The AAR already carries the models, so no files are copied/downloaded at runtime.
 The app reads the model/dictionary assets directly through AssetManager.
@@ -37,6 +39,11 @@ ARTIFACTS = [
         ROOT / "third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt",
         "https://raw.githubusercontent.com/RapidAI/RapidOcrAndroidOnnx/main/LICENSE",
         None,
+    ),
+    (
+        ROOT / "third_party/barcode/zxing-core-3.5.3.jar",
+        "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar",
+        "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82",
     ),
 ]
 
@@ -89,7 +96,7 @@ def main() -> int:
         for p in problems:
             print("  -", p)
         return 1
-    print("OCR artifacts OK (RapidOCR Android ONNX AAR + license)")
+    print("OCR artifacts OK (RapidOCR Android ONNX AAR + license + ZXing core jar)")
     return 0
 
 

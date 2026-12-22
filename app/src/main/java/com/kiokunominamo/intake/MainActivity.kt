@@ -41,7 +41,8 @@ internal sealed class ScanStatus {
     data class Ready(
         val draft: OcrDraft,
         val rawText: String,
-        val meanConfidence: Int
+        val meanConfidence: Int,
+        val barcode: BarcodeResult? = null
     ) : ScanStatus()
     data class Failed(val error: OcrError) : ScanStatus()
 }
@@ -422,7 +423,7 @@ class MainActivity : Activity() {
         val appContext = applicationContext
         ocrExecutor.submit {
             try {
-                val bitmap = OcrImages.load(appContext, uri)
+                val bitmap = OcrImages.loadPreview(appContext, uri)
                 if (generation != scanGeneration || isDestroyed) {
                     bitmap.recycle()
                     return@submit
@@ -436,17 +437,41 @@ class MainActivity : Activity() {
                         bitmap.recycle()
                     }
                 }
-                val recognition = OcrEngine.recognize(appContext, bitmap)
-                val parsed = OcrParser.parse(recognition.lines)
-                // A low-confidence pre-table logo/promo fragment is not a product name.
-                // Leave the name blank for an explicit human entry instead of guessing.
-                val draft = if (parsed.nameConfidence in 1 until OcrParser.CONFIDENCE_REVIEW) {
-                    parsed.copy(name = "", nameConfidence = 0)
-                } else parsed
+                val recognition = OcrWorkerClient.recognizeBest(appContext, uri)
+                val rawParsed = OcrParser.parse(recognition.lines)
+                val repaired = OcrLineRepair.apply(recognition.lines)
+                val parsed = OcrParser.parse(repaired.lines)
+                var draft = OcrResultPolicy.apply(
+                    parsed, recognition.ambiguousTables, recognition.orientationDegrees
+                )
+                draft = OcrValueRecovery.apply(draft, repaired.lines)
+                val repairAffected = repaired.changed && (
+                    rawParsed.kcal != parsed.kcal || rawParsed.protein != parsed.protein ||
+                        rawParsed.carbs != parsed.carbs || rawParsed.fat != parsed.fat ||
+                        rawParsed.nameConfidence != parsed.nameConfidence ||
+                        rawParsed.servingConfidence != parsed.servingConfidence ||
+                        rawParsed.kcalConfidence != parsed.kcalConfidence ||
+                        rawParsed.proteinConfidence != parsed.proteinConfidence ||
+                        rawParsed.carbsConfidence != parsed.carbsConfidence ||
+                        rawParsed.fatConfidence != parsed.fatConfidence
+                    )
+                if (repairAffected) draft = draft.copy(notices = draft.notices + OcrNotice.TEXT_REPAIRED)
+                val uprightPreview = if (recognition.orientationDegrees != 0) {
+                    OcrImages.loadPreview(appContext, uri, rotationDegrees = recognition.orientationDegrees)
+                } else null
                 runOnUiThread {
                     if (generation == scanGeneration && !isDestroyed) {
-                        scanStatus = ScanStatus.Ready(draft, recognition.text, recognition.meanConfidence)
+                        if (uprightPreview != null) {
+                            val previous = scanImage
+                            scanImage = uprightPreview
+                            if (previous !== uprightPreview) previous?.recycle()
+                        }
+                        scanStatus = ScanStatus.Ready(
+                            draft, recognition.text, recognition.meanConfidence, recognition.barcode
+                        )
                         render(false)
+                    } else {
+                        uprightPreview?.let { if (!it.isRecycled) it.recycle() }
                     }
                 }
             } catch (e: Throwable) {

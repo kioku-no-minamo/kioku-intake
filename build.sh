@@ -12,6 +12,7 @@ OUT="$PROJ/build"
 OCR_AAR="$PROJ/third_party/ocr/rapidocr-android-onnx-1.3.0.aar"
 OCR_DIR="$OUT/ocr-aar"
 OCR_JAR="$OCR_DIR/classes.jar"
+BARCODE_JAR="$PROJ/third_party/barcode/zxing-core-3.5.3.jar"
 MIN_SDK=26
 TARGET_SDK=36
 VERSION_NAME="$(grep -oP '(?<=android:versionName=")[^"]+' "$PROJ/app/src/main/AndroidManifest.xml" | head -1 || true)"
@@ -27,6 +28,7 @@ if [ ! -f "$OCR_AAR" ]; then echo "!! missing $OCR_AAR"; exit 1; fi
 mkdir -p "$OCR_DIR"
 unzip -q -o "$OCR_AAR" classes.jar 'jni/*' 'assets/*' -d "$OCR_DIR"
 if [ ! -f "$OCR_JAR" ]; then echo "!! RapidOCR classes.jar missing"; exit 1; fi
+if [ ! -f "$BARCODE_JAR" ]; then echo "!! missing $BARCODE_JAR"; exit 1; fi
 
 echo "==> aapt2 compile"
 # --dir 会把**所有**资源都编进去（包括 res/font/*.ttf）。
@@ -56,7 +58,7 @@ if [ ! -d "$PROJ/shared/src" ]; then
   exit 1
 fi
 if kotlinc -jvm-target 17 -nowarn \
-    -classpath "$PLATFORM:$OUT/classes:$OCR_JAR" \
+    -classpath "$PLATFORM:$OUT/classes:$OCR_JAR:$BARCODE_JAR" \
     -d "$OUT/classes" \
     $(find "$PROJ/app/src/main/java" "$PROJ/shared/src" -name '*.kt') > "$OUT/kotlinc.log" 2>&1; then
   grep -Ev "$FILTER" "$OUT/kotlinc.log" || true
@@ -82,7 +84,7 @@ echo "classes: $CLASS_COUNT"
 rm -f "$OUT/classes.jar"
 ( cd "$OUT/classes" && zip -q -r "$OUT/classes.jar" . )
 d8 --release --min-api $MIN_SDK --lib "$PLATFORM" \
-   --output "$OUT/dex" "$OUT/classes.jar" "$STDLIB" "$OCR_JAR"
+   --output "$OUT/dex" "$OUT/classes.jar" "$STDLIB" "$OCR_JAR" "$BARCODE_JAR"
 
 echo "==> package"
 cp "$OUT/base.apk" "$OUT/app-unsigned.apk"

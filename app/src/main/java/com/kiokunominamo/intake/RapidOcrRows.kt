@@ -2,6 +2,7 @@ package com.kiokunominamo.intake
 
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /** One text box returned by the detector/recognizer, in bitmap pixel coordinates. */
 data class OcrPiece(
@@ -14,86 +15,194 @@ data class OcrPiece(
 ) {
     val centerY: Float get() = (top + bottom) / 2f
     val height: Float get() = (bottom - top).coerceAtLeast(1f)
+    val width: Float get() = (right - left).coerceAtLeast(1f)
 }
 
+data class OcrLayout(
+    /** Lines for the single selected table (or all columns of one table when unambiguous). */
+    val lines: List<OcrTextLine>,
+    /** All OCR rows, including other tables, for the raw-text viewer only. */
+    val allLines: List<OcrTextLine>,
+    val tableCount: Int,
+    val ambiguous: Boolean
+)
+
 /**
- * RapidOCR returns detector boxes, not semantic lines: a row such as
- * "蛋白质 0g 0%" usually arrives as three boxes. Reassemble visual rows by
- * vertical overlap so the conservative parser can see labels and values on one
- * line. Two-column Chinese nutrition tables intentionally merge into one wide
- * visual row; OcrParser already bounds each nutrient at the next nutrient key.
+ * Reassemble RapidOCR's tight detector boxes into nutrient rows.
  *
- * Pure Kotlin so row grouping can be tested on the JVM without Android/ONNX.
+ * v0.3.0 attached every numeric fragment to any nutrient label to its left. That worked for one
+ * table (including two-column tables) but mixed the two independent tables in R016. Here anchors
+ * are first clustered by their printed left edge (one cluster per label column), numeric boxes
+ * are only allowed inside their own cluster, and repeated primary nutrients (two energies etc.)
+ * mark the page as multi-table. In that case only the leftmost table is parsed and the caller
+ * must flag the whole draft for review.
+ *
+ * Pure Kotlin so all layout rules are testable on the JVM without Android/ONNX.
  */
 object RapidOcrRows {
-    private val anchorRegex = Regex(
-        "能量|热量|蛋白(?:质)?|脂肪|碳水(?:化合物)?|胆固醇|膳食纤维|糖|钠|维生素|钙|铁|钾|" +
-            "energy|calories?|proteins?|fats?|carbohydrates?|carbs?|sugars?|fiber|sodium|cholesterol|vitamins?",
-        RegexOption.IGNORE_CASE
+    private enum class AnchorKind { ENERGY, PROTEIN, FAT_TOTAL, FAT_SUB, CARBS_TOTAL, OTHER }
+    private data class Anchored(val piece: OcrPiece, val kind: AnchorKind)
+
+    private val primaryKinds = setOf(
+        AnchorKind.ENERGY, AnchorKind.PROTEIN, AnchorKind.FAT_TOTAL, AnchorKind.CARBS_TOTAL
     )
     private val headerWords = Regex("每\\s*100|NRV|项目|营养|成分|serving|per\\s+100", RegexOption.IGNORE_CASE)
     private val zeroGramAliases = setOf("bo", "b0", "og", "o0", "6o", "6g", "g", "o", "0")
+    private val zeroEnergyAliases = setOf("okj", "okcal", "okkal")
 
     private fun compact(text: String): String = text.replace(Regex("\\s+"), "").lowercase()
-    private fun isAnchor(piece: OcrPiece): Boolean = anchorRegex.containsMatchIn(piece.text)
-    private fun isMacroAnchor(text: String): Boolean =
-        Regex("蛋白|脂肪|碳水|protein|fat|carb", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
-    /**
-     * RapidOCR's detector gives a tight box per text fragment. Attach numeric
-     * fragments to the nearest nutrient-label anchor to their left; this handles
-     * two-column tables where visually adjacent rows overlap vertically. The
-     * pre-existing parser then reads one line per nutrient row.
-     */
-    fun assemble(pieces: List<OcrPiece>): List<OcrTextLine> {
+    /** Classify only labels at the start of a detected box, not nutrient claims in prose. */
+    private fun anchorKind(raw: String): AnchorKind? {
+        var t = compact(raw).trimStart { !it.isLetterOrDigit() }
+        if (t.startsWith("一") && (t.startsWith("一饱和") || t.startsWith("一反式") ||
+                t.startsWith("一糖") || t.startsWith("一膳食"))) t = t.substring(1)
+        return when {
+            t.startsWith("能量") || t.startsWith("热量") || t.startsWith("energy") ||
+                t.startsWith("calorie") || t.startsWith("能昌") || t.startsWith("能重") ||
+                t.startsWith("能里") -> AnchorKind.ENERGY
+            t.startsWith("蛋白质") || t.startsWith("蛋白質") || t.startsWith("protein") -> AnchorKind.PROTEIN
+            t.startsWith("饱和脂肪") || t.startsWith("飽和脂肪") || t.startsWith("saturated") ||
+                t.startsWith("反式脂肪") || t.startsWith("transfat") ||
+                t.startsWith("反式脂肪酸") -> AnchorKind.FAT_SUB
+            t.startsWith("脂肪") || t.startsWith("totalfat") ||
+                Regex("^fats?(?![a-z])").containsMatchIn(t) -> AnchorKind.FAT_TOTAL
+            t.startsWith("碳水化合物") || t.startsWith("碳水") || t.startsWith("carbohydrate") ||
+                t.startsWith("carbs") || Regex("^carb(?![a-z])").containsMatchIn(t) -> AnchorKind.CARBS_TOTAL
+            t.startsWith("糖") || t.startsWith("膳食纤维") || t.startsWith("膳食纖維") ||
+                t.startsWith("胆固醇") || t.startsWith("膽固醇") || t.startsWith("钠") ||
+                t.startsWith("鈉") || t.startsWith("维生素") || t.startsWith("維生素") ||
+                t.startsWith("钙") || t.startsWith("鈣") || t.startsWith("铁") || t.startsWith("鐵") ||
+                t.startsWith("钾") || t.startsWith("鉀") || t.startsWith("sugars") ||
+                t.startsWith("fiber") || t.startsWith("fibre") || t.startsWith("sodium") ||
+                t.startsWith("cholesterol") || t.startsWith("vitamin") || t.startsWith("calcium") ||
+                t.startsWith("iron") || t.startsWith("potassium") ||
+                Regex("^sugar(?![a-z])").containsMatchIn(t) -> AnchorKind.OTHER
+            else -> null
+        }
+    }
+
+    private fun isPrimary(kind: AnchorKind): Boolean = kind in primaryKinds
+
+    private fun sameDetectedLabel(a: OcrPiece, b: OcrPiece): Boolean {
+        val horizontalOverlap = min(a.right, b.right) - max(a.left, b.left)
+        val minWidth = min(a.width, b.width)
+        return horizontalOverlap >= 0.45f * minWidth &&
+            abs(a.centerY - b.centerY) <= 0.65f * max(a.height, b.height)
+    }
+
+    fun assemble(pieces: List<OcrPiece>): List<OcrTextLine> = analyze(pieces).lines
+
+    fun analyze(pieces: List<OcrPiece>): OcrLayout {
         val usable = pieces.filter {
             it.text.isNotBlank() && it.right >= it.left && it.bottom >= it.top
         }
-        val anchors = usable.filter { isAnchor(it) }
-        if (anchors.isEmpty()) {
-            return usable.sortedWith(compareBy<OcrPiece> { it.top }.thenBy { it.left })
-                .map { OcrTextLine(it.text.trim(), it.confidence) }
+        if (usable.isEmpty()) return OcrLayout(emptyList(), emptyList(), 1, false)
+
+        val uniqueAnchors = ArrayList<Anchored>()
+        for (piece in usable.sortedWith(compareBy<OcrPiece> { it.top }.thenBy { it.left }.thenByDescending { it.confidence })) {
+            val kind = anchorKind(piece.text) ?: continue
+            val duplicate = uniqueAnchors.indexOfFirst {
+                it.kind == kind && sameDetectedLabel(it.piece, piece)
+            }
+            if (duplicate >= 0) {
+                // Keep the higher-confidence reading, but only when it is the same printed box.
+                if (piece.confidence > uniqueAnchors[duplicate].piece.confidence) {
+                    uniqueAnchors[duplicate] = Anchored(piece, kind)
+                }
+            } else {
+                uniqueAnchors.add(Anchored(piece, kind))
+            }
         }
-        class AnchorBox(val anchor: OcrPiece) {
+        if (uniqueAnchors.isEmpty()) {
+            val raw = usable.sortedWith(compareBy<OcrPiece> { it.top }.thenBy { it.left })
+                .map { OcrTextLine(it.text.trim(), it.confidence.coerceIn(0, 100)) }
+            return OcrLayout(raw, raw, 1, false)
+        }
+
+        // One printed label column has nearly the same left edge. Separate columns when that
+        // edge jumps by more than ~2.4 label heights (two-column labels and side-by-side tables).
+        val heights = uniqueAnchors.map { it.piece.height }.sorted()
+        val medianHeight = heights[heights.size / 2]
+        val clusterGap = max(70f, 2.4f * medianHeight)
+        val clusters = ArrayList<MutableList<Anchored>>()
+        for (anchor in uniqueAnchors.sortedWith(compareBy<Anchored> { it.piece.left }.thenBy { it.piece.top })) {
+            val last = clusters.lastOrNull()
+            if (last == null || anchor.piece.left - last.last().piece.left > clusterGap) {
+                clusters.add(arrayListOf(anchor))
+            } else {
+                last.add(anchor)
+            }
+        }
+
+        val kindCounts = uniqueAnchors.filter { isPrimary(it.kind) }.groupingBy { it.kind }.eachCount()
+        val tableCount = max(1, kindCounts.values.maxOrNull() ?: 1)
+        val ambiguous = tableCount > 1
+
+        var selectedAnchors: List<Anchored> = uniqueAnchors
+        if (ambiguous) {
+            // Prefer the leftmost column cluster that contains a primary nutrient. For stacked
+            // tables in the same column, stop at the second energy row (the next table begins).
+            val chosen = clusters.filter { c -> c.any { isPrimary(it.kind) } }
+                .minByOrNull { c -> c.minOf { it.piece.left } } ?: clusters.first()
+            val energies = chosen.filter { it.kind == AnchorKind.ENERGY }
+                .sortedBy { it.piece.top }
+            val cutoff = if (energies.size > 1) energies[1].piece.top + 1f else Float.MAX_VALUE
+            val firstBand = chosen.filter { it.piece.top < cutoff }
+            selectedAnchors = if (firstBand.isNotEmpty()) firstBand else chosen
+        }
+        val selectedSet = selectedAnchors.toSet()
+
+        class AnchorBox(val anchored: Anchored) {
             val extras = ArrayList<OcrPiece>()
         }
-        val groups = anchors.associateWith { AnchorBox(it) }
+        val boxes = uniqueAnchors.associateWith { AnchorBox(it) }
         val standalone = ArrayList<OcrPiece>()
         for (piece in usable) {
-            if (groups.containsKey(piece)) continue
+            if (boxes.keys.any { it.piece === piece } || uniqueAnchors.any { it.piece === piece }) continue
             val lower = piece.text.trim().lowercase().trim('!', '！')
+            val compactLower = compact(piece.text)
             val hasDigit = piece.text.any { it.isDigit() }
-            val looksNumeric = hasDigit || lower in zeroGramAliases || lower.replace(" ", "") in zeroGramAliases
+            val looksNumeric = hasDigit || lower in zeroGramAliases || lower.replace(" ", "") in zeroGramAliases ||
+                compactLower in zeroEnergyAliases
             if (!looksNumeric || headerWords.containsMatchIn(piece.text)) {
                 standalone.add(piece)
                 continue
             }
             var best: AnchorBox? = null
             var bestScore = Float.MAX_VALUE
-            for (group in groups.values) {
-                val a = group.anchor
-                if (a.left > piece.left + 4f) continue
-                val topDelta = abs(piece.top - a.top)
-                if (topDelta > 1.75f * max(a.height, piece.height)) continue
-                val horizontalGap = max(0f, piece.left - a.right)
-                val score = topDelta + 0.05f * horizontalGap
-                if (score < bestScore) {
-                    bestScore = score
-                    best = group
+            for ((ci, cluster) in clusters.withIndex()) {
+                val upper = if (ci + 1 < clusters.size) clusters[ci + 1].minOf { it.piece.left } else Float.MAX_VALUE
+                if (piece.left >= upper) continue
+                for (group in cluster) {
+                    val a = group.piece
+                    if (a.left > piece.left + 4f) continue
+                    val topDelta = abs(piece.top - a.top)
+                    if (topDelta > 1.75f * max(a.height, piece.height)) continue
+                    val horizontalGap = max(0f, piece.left - a.right)
+                    val score = topDelta + 0.05f * horizontalGap
+                    if (score < bestScore) {
+                        bestScore = score
+                        best = boxes[group]
+                    }
                 }
             }
             if (best == null) standalone.add(piece) else best.extras.add(piece)
         }
 
-        val out = ArrayList<Pair<Float, OcrTextLine>>()
+        val all = ArrayList<Pair<Float, OcrTextLine>>()
+        val primary = ArrayList<Pair<Float, OcrTextLine>>()
         for (piece in standalone) {
-            out.add(piece.top to OcrTextLine(piece.text.trim(), piece.confidence.coerceIn(0, 100)))
+            val line = OcrTextLine(piece.text.trim(), piece.confidence.coerceIn(0, 100))
+            all.add(piece.top to line)
+            primary.add(piece.top to line)
         }
-        for (group in groups.values) {
-            val ordered = group.extras.sortedWith(compareBy<OcrPiece> { it.left }.thenBy { it.top })
+        for ((anchored, box) in boxes) {
+            val ordered = box.extras.sortedWith(compareBy<OcrPiece> { it.left }.thenBy { it.top })
             val parts = ArrayList<String>()
-            parts.add(group.anchor.text.trim())
-            val macro = isMacroAnchor(group.anchor.text)
+            parts.add(anchored.piece.text.trim())
+            val macro = anchored.kind == AnchorKind.PROTEIN || anchored.kind == AnchorKind.FAT_TOTAL ||
+                anchored.kind == AnchorKind.CARBS_TOTAL
             for (piece in ordered) {
                 var token = piece.text.trim()
                 if (macro && token.count { it.isLetter() || it.isDigit() } <= 2) {
@@ -102,10 +211,13 @@ object RapidOcrRows {
                 }
                 if (parts.none { it.equals(token, ignoreCase = true) }) parts.add(token)
             }
-            val confidence = (listOf(group.anchor) + ordered).minOf { it.confidence }.coerceIn(0, 100)
+            val confidence = (listOf(anchored.piece) + ordered).minOf { it.confidence }.coerceIn(0, 100)
             val line = OcrTextLine(parts.joinToString(" ").trim(), confidence)
-            out.add(group.anchor.top to line)
+            all.add(anchored.piece.top to line)
+            if (anchored in selectedSet) primary.add(anchored.piece.top to line)
         }
-        return out.sortedBy { it.first }.map { it.second }
+        val allSorted = all.sortedBy { it.first }.map { it.second }
+        val primarySorted = primary.sortedBy { it.first }.map { it.second }
+        return OcrLayout(primarySorted, allSorted, tableCount, ambiguous)
     }
 }

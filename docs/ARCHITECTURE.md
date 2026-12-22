@@ -5,9 +5,9 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.3.0`。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.4.0`，versionCode 4。
 - 无 `INTERNET` 权限、`allowBackup=false`。
-- v0.3.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR：自包含 AAR 在 `third_party/ocr/`，Java API 编入同一 DEX，四 ABI 的 `libonnxruntime.so` + `libRapidOcr.so` 打包到 `lib/<abi>/`，PaddleOCR PP-OCRv3 det/rec 与 v2 cls 模型、字典由构建脚本从 AAR assets 打进 APK。v0.2 Tesseract 已移除。除 OCR 外仍无第三方运行库。
+- v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
 ## 源码地图
 
@@ -27,10 +27,15 @@
 | `PlanPage.kt` | 每日能量 hero、三大营养素目标、计划编辑与就地校验 |
 | `SettingsPage.kt` | 当前外观 hero、7 个主题、颜色模式、Dynamic Color、AMOLED、语言、关于 |
 | `Dialogs.kt` | M3E `MdDialog`、通用错误映射、自定义食物表单、删除确认 |
-| `OcrEngine.kt` | 图片解码/EXIF、灰度+1%截尾自动对比度+放大、RapidOCR ONNX 后台识别、文字框/置信度提取 |
-| `RapidOcrRows.kt` | 纯 Kotlin：按营养素锚点重组 RapidOCR 碎片框，处理两栏交错、零克 OCR 混淆与低置信度标记 |
+| `OcrEngine.kt` | 图片解码/EXIF/额外旋转、灰度+自动对比度、7MP/12MP/3.6MP栅格预算、RapidOCR ONNX识别与文字框提取 |
+| `OcrWorker.kt` | 私有`:ocr` ContentProvider与阻塞客户端；每轮识别后回收进程；方向/备用栅格重试编排 |
+| `RapidOcrRows.kt` | 纯Kotlin：按标签列簇与表边界重组碎片框，检测多表、只用选中表，零克混淆与最低分置信度 |
+| `OcrLineRepair.kt` | 纯Kotlin：受限OCR字符/单位修复，改动行强制<65并标通知 |
+| `OcrValueRecovery.kt` | 纯Kotlin：安全的相邻行第二克值恢复，仅非多表+带值饱和脂肪行，标推断通知 |
+| `OcrResultPolicy.kt` | 纯Kotlin：显式名称才保留、多表全部Review、旋转/修复通知、方向数字证据 |
+| `BarcodeScanner.kt` | ZXing纯Java解码EAN/UPC/Code128、4方向，返回`BarcodeResult` |
 | `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`，不依赖 Android |
-| `ScanPage.kt` | OCR 处理中 / 失败 / 结果三态页面、原图预览、可编辑草稿、识别原文 |
+| `ScanPage.kt` | OCR三态页面、原图（旋转后正向）预览、通知卡、商品条码卡、可编辑草稿、识别原文 |
 
 ## 数据模型与 SQLite（schema 1）
 
@@ -62,14 +67,17 @@
 - 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
 - 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
 
-## 离线 OCR（v0.3.0）
+## 离线 OCR与条码（v0.4.0）
 
 - Today 的 TONAL「识别营养标签」按钮调用 `startOcrPicker()` → 系统 `ACTION_OPEN_DOCUMENT image/*`，无权限声明。
-- `startOcr(uri)` 将 `OcrImages.load`（灰度增强/放大）→ `OcrEngine.recognize`（RapidOCR/ONNX）→ `RapidOcrRows.assemble` → `OcrParser.parse` 放到单一后台 executor。`scanGeneration` 让返回/重新选择后的旧任务结果失效；退出页面不落盘图片或 OCR 文本，不写调试日志。
-- RapidOCR 的检测框是碎片（`蛋白质`、`0g`、`0%` 分开）。`RapidOcrRows` 以营养关键词为锚点，按顶部距离与水平间隔把右侧数值归到最近锚点；行置信度取锚点及其附件的**最低**值，因此低分数字不会因高分标签被掩盖。对宏量锚点的 `bo/b0/Og/0` 等零克混淆保守规范成 `0g`。
-- `ScanStatus.Processing/Ready/Failed` 驱动 `ScanPage`；每屏仍只有一个 `primaryContainer` hero（失败态改用 `errorContainer` 语义色）。字段 `confidence < 65` 或为空显示「需确认」pill；表前低置信度促销词会被清空而不是当食品名。
+- `startOcr(uri)` 在单一后台 executor：先`OcrImages.loadPreview`给UI显示轻量RGB预览；`OcrWorkerClient.recognizeBest`经Binder调用私有`:ocr` worker（`exported=false`）。worker完成`OcrImages.load`→`OcrEngine.recognize`（RapidOCR+`BarcodeScanner`）→`RapidOcrRows.analyze`；每次返回后客户端shutdown并等子进程消失。**native引擎绝不进UI进程**：实测每次native RSS增加0.2–1.9GB且不回落；现在106次连续扫描父进程RSS126–143MB。`scanGeneration`使旧任务结果失效；不落盘图片/OCR/条码，不写调试日志。
+- 方向：首遍0°数字证据为0才试90/270/180°（独立worker）；识别成功则预览也重载为正向并加`ROTATED_FOR_OCR`。栅格：默认7MP/3200px；四宏量证据<4时再试detail12MP/4000px与compact3.6MP/2600px（独立worker），以修复后数字字段最多为优。备用/大图遍失败保留已有结果；OOM/worker死亡映射`WORKER_FAILED`可见错误。
+- RapidOCR检测框是碎片。`RapidOcrRows`只把框首营养标签作锚，并按左缘聚类列；数值片段只归同列簇且位于锚点右侧的最近标签。重复主营养素锚点⇒多表：只选最左表解析，`allLines`保留全部；`OcrResultPolicy`将可见字段全部压到<65并加`MULTIPLE_TABLES`。行置信度取锚点+附件最低分，防止低分数字被高分标签掩盖。`bo/b0/Og/0`等零克混淆只对宏量锚点规范`0g`。
+- `OcrLineRepair`修复有证据的字符/单位（4.69→4.6g、08→0g、手焦→千焦、OkJ→0kJ、碳水花合物等），任何改动行强制≤64。`OcrParser`在宏量段内尝试后续数字候选。`OcrValueRecovery`仅在非多表、脂肪缺失、蛋白行含两个克值、另有带值饱和脂肪行时取第二克值作脂肪并标`INFERRED_FROM_ROW`/≤64；不根据能量或NRV猜值。
+- 名称：解析器优先显式食品名称/产品名称并截断后续元数据；UI只保留 `nameExplicit=true` 且≥65的名称，启发式标题/品牌/配料清空为Review。
+- `OcrDraft.notices`驱动ScanPage提示卡。`ScanStatus.Processing/Ready/Failed`仍单hero（失败`errorContainer`）；字段`confidence<65`或空显示Review。Ready新增`barcode: BarcodeResult?`，独立卡片显示可选择数字+格式/未检测到提示；条码不写DB，不联网查询。
 - `OcrDraft` 只预填可验证的打印值；保存继续走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → 既有 Editor（自动选中 OCR 食物）→ Today。
-- 构建注意：Windows aapt2 的 `-A` 会给资产子目录写反斜杠，故 `build.ps1/sh` 从 App assets 与 OCR AAR assets 手动写 `assets/...` zip entry；原生库写 `lib/<abi>/*.so` 且 manifest `extractNativeLibs=true`。详见 [OCR.md](OCR.md)。
+- 构建注意：Windows aapt2 `-A`会给资产子目录写反斜杠，故`build.ps1/sh`从App assets与OCR AAR assets手动写zip entry；ZXing core JAR加入kotlinc/d8；原生库写`lib/<abi>/*.so`且manifest `extractNativeLibs=true`。详见 [OCR.md](OCR.md)。
 
 ## 已知边界
 

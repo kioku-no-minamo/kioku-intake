@@ -158,6 +158,7 @@ object L {
         "ocr_error_model" to "识别模型无法加载，请重试。",
         "ocr_error_engine" to "识别引擎无法启动，请重试。",
         "ocr_error_recognition" to "识别过程失败，请重试。",
+        "ocr_error_worker" to "识别进程未能完成，请重试或重新选择图片。",
         "ocr_choose_again" to "重新选择图片",
         "ocr_result_label" to "识别结果",
         "ocr_found_summary" to "识别到 %1\$d 项，%2\$d 项需确认",
@@ -171,7 +172,14 @@ object L {
         "ocr_raw_empty" to "未识别到文字",
         "ocr_no_picker" to "没有可用的图片选择器",
         "ocr_preview_desc" to "所选标签图片",
-        "ocr_no_text_hint" to "未识别到可用字段，可在下方手动填写，或重新选择图片。"
+        "ocr_no_text_hint" to "未识别到可用字段，可在下方手动填写，或重新选择图片。",
+        "ocr_notice_multiple_tables" to "检测到多张营养表，仅采用最左侧一张；所有字段均需核对。",
+        "ocr_notice_rotated" to "已自动旋转图片，横放标签按正向重新识别。",
+        "ocr_notice_repaired" to "部分单位按常见字符混淆做了修正，相关字段标为需确认。",
+        "ocr_notice_inferred" to "部分字段由相邻数值或行结构推断，已标为需确认。",
+        "ocr_barcode_title" to "商品条形码",
+        "ocr_barcode_none" to "未检测到 EAN、UPC 或 Code 128 条形码",
+        "ocr_barcode_format" to "%1\$s · 请核对包装上的数字一致。"
     )
 
     private val en = mapOf(
@@ -322,6 +330,7 @@ object L {
         "ocr_error_model" to "Recognition models could not be loaded. Try again.",
         "ocr_error_engine" to "Recognition engine could not start. Try again.",
         "ocr_error_recognition" to "Recognition failed. Try again.",
+        "ocr_error_worker" to "The recognition worker could not finish. Try again or choose another image.",
         "ocr_choose_again" to "Choose another image",
         "ocr_result_label" to "Recognition result",
         "ocr_found_summary" to "%1\$d fields found, %2\$d need review",
@@ -335,7 +344,14 @@ object L {
         "ocr_raw_empty" to "No text recognized",
         "ocr_no_picker" to "No image picker available",
         "ocr_preview_desc" to "Selected label image",
-        "ocr_no_text_hint" to "No usable fields were recognized. Fill them in below or choose another image."
+        "ocr_no_text_hint" to "No usable fields were recognized. Fill them in below or choose another image.",
+        "ocr_notice_multiple_tables" to "Multiple nutrition tables detected. Only the leftmost table is used; all fields need review.",
+        "ocr_notice_rotated" to "The image was rotated automatically and recognised upright.",
+        "ocr_notice_repaired" to "Common character confusions in units were corrected; affected fields are marked for review.",
+        "ocr_notice_inferred" to "Some fields were inferred from adjacent values or row structure and are marked for review.",
+        "ocr_barcode_title" to "Product barcode",
+        "ocr_barcode_none" to "No EAN, UPC or Code 128 barcode detected",
+        "ocr_barcode_format" to "%1\$s · Check that the digits match the package."
     )
 
     private val foodsZh = mapOf(

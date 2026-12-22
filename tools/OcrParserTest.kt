@@ -823,6 +823,77 @@ fun main() {
     )
     expect("English anchor+value row parsed", OcrParser.parse(englishRows).protein, "8")
 
+    // ---- v0.4.0: two-table isolation, explicit names, repairs and review policy ----
+    val oneTableLayout = RapidOcrRows.analyze(realLabelPieces)
+    expectInt("two-column bottle is still one table", oneTableLayout.tableCount, 1)
+    check("two-column bottle is not marked ambiguous", !oneTableLayout.ambiguous)
+
+    val twoTables = listOf(
+        piece("能量", 90, 20f, 100f, 100f, 140f),
+        piece("100kJ", 92, 180f, 104f, 280f, 140f),
+        piece("蛋白质", 90, 20f, 160f, 120f, 200f),
+        piece("10g", 92, 180f, 164f, 260f, 200f),
+        piece("能量", 91, 500f, 100f, 580f, 140f),
+        piece("200kJ", 93, 680f, 104f, 780f, 140f),
+        piece("蛋白质", 91, 500f, 160f, 600f, 200f),
+        piece("20g", 93, 680f, 164f, 760f, 200f)
+    )
+    val twoLayout = RapidOcrRows.analyze(twoTables)
+    expectInt("two separate energy anchors => tableCount 2", twoLayout.tableCount, 2)
+    check("two-table page is ambiguous", twoLayout.ambiguous)
+    check("primary lines keep only left table energy", twoLayout.lines.any { it.text.contains("100kJ") } && twoLayout.lines.none { it.text.contains("200kJ") })
+    check("raw viewer still includes both tables", twoLayout.allLines.any { it.text.contains("100kJ") } && twoLayout.allLines.any { it.text.contains("200kJ") })
+    expect("selected table parses one consistent kcal", OcrParser.parse(twoLayout.lines).kcal, "23.9")
+
+    val explicitNameLines = listOf(
+        OcrTextLine("滇二娃", 88),
+        OcrTextLine("■食品名称：玫瑰有机红糖配料表：有机红糖（添加量", 72),
+        OcrTextLine("能量 1581kJ 19%", 85),
+        OcrTextLine("蛋白质 2.4g 4%", 82),
+        OcrTextLine("脂肪 0g 0%", 82),
+        OcrTextLine("碳水化合物 90.6g 30%", 80)
+    )
+    val explicitName = OcrParser.parse(explicitNameLines)
+    expect("explicit food name is preferred over brand logo", explicitName.name, "玫瑰有机红糖")
+    check("explicit name flag is set", explicitName.nameExplicit)
+    val explicitUi = OcrResultPolicy.apply(explicitName, false, 0)
+    expect("explicit confident name survives UI policy", explicitUi.name, "玫瑰有机红糖")
+    val branded = explicitName.copy(name = "滇二娃", nameConfidence = 88, nameExplicit = false)
+    expect("heuristic brand-only name is cleared in UI policy", OcrResultPolicy.apply(branded, false, 0).name, "")
+    val ambiguousUi = OcrResultPolicy.apply(explicitName, true, 0)
+    check("ambiguous tables add notice", OcrNotice.MULTIPLE_TABLES in ambiguousUi.notices)
+    check("ambiguous table caps every visible confidence below review", listOf(
+        ambiguousUi.nameConfidence, ambiguousUi.servingConfidence, ambiguousUi.kcalConfidence,
+        ambiguousUi.proteinConfidence, ambiguousUi.carbsConfidence, ambiguousUi.fatConfidence
+    ).filter { it > 0 }.all { it < OcrParser.CONFIDENCE_REVIEW })
+
+    val repairFat = OcrLineRepair.apply(listOf(OcrTextLine("脂肪 4.69 8%", 85)))
+    check("unit repair changes 4.69 to 4.6g", repairFat.lines[0].text.contains("4.6g"))
+    check("repaired line is capped below review", repairFat.lines[0].confidence < OcrParser.CONFIDENCE_REVIEW)
+    val repairedFatDraft = OcrParser.parse(repairFat.lines)
+    expect("repaired fat parsed", repairedFatDraft.fat, "4.6")
+    expect("repaired fat is flagged", if (repairedFatDraft.fatConfidence < 65) "review" else "confident", "review")
+    expect("zero gram 08 repaired", OcrParser.parse(OcrLineRepair.apply(listOf(OcrTextLine("脂肪 08 0%", 82))).lines).fat, "0")
+    expect("stray glyph before carb value repaired", OcrParser.parse(OcrLineRepair.apply(listOf(OcrTextLine("碳水化合物 刃57.3克(g) 19%", 83))).lines).carbs, "57.3")
+    expect("hand-radical joule repaired", OcrParser.parse(OcrLineRepair.apply(listOf(OcrTextLine("能量 1197手焦（kJ）14%", 80))).lines).kcal, "286.09")
+    expect("OkJ repaired as 0kJ", OcrParser.parse(OcrLineRepair.apply(listOf(OcrTextLine("能量 0% OkJ", 82))).lines).kcal, "0")
+
+    val r008Lines = listOf(
+        OcrTextLine("能量 2438kJ 29%", 88),
+        OcrTextLine("蛋白质 27.3g 47.1g 46% 79% 1", 75),
+        OcrTextLine("一饱和脂肪 5.8g 29%", 82),
+        OcrTextLine("碳水化合物 8.6g 3%", 80)
+    )
+    val r008Base = OcrParser.parse(r008Lines)
+    check("R008 fat starts missing", r008Base.fat.isEmpty())
+    val r008Recovered = OcrValueRecovery.apply(r008Base, r008Lines)
+    expect("R008 fat recovered from second gram value", r008Recovered.fat, "47.1")
+    check("inferred fat capped below review", r008Recovered.fatConfidence < OcrParser.CONFIDENCE_REVIEW)
+    check("inferred fat carries notice", OcrNotice.INFERRED_FROM_ROW in r008Recovered.notices)
+    check("inference is skipped on ambiguous multi-table", OcrValueRecovery.apply(r008Base.copy(notices = setOf(OcrNotice.MULTIPLE_TABLES)), r008Lines).fat.isEmpty())
+    check("rotated-label gibberish gets no numeric evidence", OcrResultPolicy.numericEvidence(listOf(OcrTextLine("(6)草668",65),OcrTextLine("（6）草0",69),OcrTextLine("%6L",74))) == 0)
+    check("rotated-label gibberish triggers rotation retry", OcrResultPolicy.shouldTryRotation(listOf(OcrTextLine("(6)草668",65),OcrTextLine("（6）草0",69),OcrTextLine("%6L",74))))
+
     // ---- summary ----
     println()
     println("ocr parser: $passed passed, $failed failed")
