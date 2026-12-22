@@ -437,7 +437,12 @@ class MainActivity : Activity() {
                     }
                 }
                 val recognition = OcrEngine.recognize(appContext, bitmap)
-                val draft = OcrParser.parse(recognition.lines)
+                val parsed = OcrParser.parse(recognition.lines)
+                // A low-confidence pre-table logo/promo fragment is not a product name.
+                // Leave the name blank for an explicit human entry instead of guessing.
+                val draft = if (parsed.nameConfidence in 1 until OcrParser.CONFIDENCE_REVIEW) {
+                    parsed.copy(name = "", nameConfidence = 0)
+                } else parsed
                 runOnUiThread {
                     if (generation == scanGeneration && !isDestroyed) {
                         scanStatus = ScanStatus.Ready(draft, recognition.text, recognition.meanConfidence)

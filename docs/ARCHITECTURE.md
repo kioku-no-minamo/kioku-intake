@@ -5,9 +5,9 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.1.0`。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.3.0`。
 - 无 `INTERNET` 权限、`allowBackup=false`。
-- v0.2.0 起内置 Tesseract4Android 4.9.0（Apache-2.0）离线 OCR：AAR 在 `third_party/ocr/`，Java API 编入同一 DEX，四 ABI 原生库打包到 `lib/<abi>/`，`eng`/`chi_sim` fast 模型在 assets 首次使用复制到 `filesDir/ocr-engine/tessdata/`。除 OCR 外仍无第三方运行库。
+- v0.3.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR：自包含 AAR 在 `third_party/ocr/`，Java API 编入同一 DEX，四 ABI 的 `libonnxruntime.so` + `libRapidOcr.so` 打包到 `lib/<abi>/`，PaddleOCR PP-OCRv3 det/rec 与 v2 cls 模型、字典由构建脚本从 AAR assets 打进 APK。v0.2 Tesseract 已移除。除 OCR 外仍无第三方运行库。
 
 ## 源码地图
 
@@ -27,7 +27,8 @@
 | `PlanPage.kt` | 每日能量 hero、三大营养素目标、计划编辑与就地校验 |
 | `SettingsPage.kt` | 当前外观 hero、7 个主题、颜色模式、Dynamic Color、AMOLED、语言、关于 |
 | `Dialogs.kt` | M3E `MdDialog`、通用错误映射、自定义食物表单、删除确认 |
-| `OcrEngine.kt` | 图片有界解码/EXIF、模型部署、Tesseract 后台识别（`eng+chi_sim`，行置信度） |
+| `OcrEngine.kt` | 图片解码/EXIF、灰度+1%截尾自动对比度+放大、RapidOCR ONNX 后台识别、文字框/置信度提取 |
+| `RapidOcrRows.kt` | 纯 Kotlin：按营养素锚点重组 RapidOCR 碎片框，处理两栏交错、零克 OCR 混淆与低置信度标记 |
 | `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`，不依赖 Android |
 | `ScanPage.kt` | OCR 处理中 / 失败 / 结果三态页面、原图预览、可编辑草稿、识别原文 |
 
@@ -61,13 +62,14 @@
 - 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
 - 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
 
-## 离线 OCR（v0.2.0）
+## 离线 OCR（v0.3.0）
 
 - Today 的 TONAL「识别营养标签」按钮调用 `startOcrPicker()` → 系统 `ACTION_OPEN_DOCUMENT image/*`，无权限声明。
-- `startOcr(uri)` 将 `OcrImages.load` → `OcrEngine.recognize` → `OcrParser.parse` 放到单一后台 executor。`scanGeneration` 让返回/重新选择后的旧任务结果失效；退出页面不落盘图片或 OCR 文本。
-- `ScanStatus.Processing/Ready/Failed` 驱动 `ScanPage`；每屏仍只有一个 `primaryContainer` hero（失败态改用 `errorContainer` 语义色）。字段 `confidence < 65` 或为空显示「需确认」pill；名称缺失时保留空白供用户填写。
+- `startOcr(uri)` 将 `OcrImages.load`（灰度增强/放大）→ `OcrEngine.recognize`（RapidOCR/ONNX）→ `RapidOcrRows.assemble` → `OcrParser.parse` 放到单一后台 executor。`scanGeneration` 让返回/重新选择后的旧任务结果失效；退出页面不落盘图片或 OCR 文本，不写调试日志。
+- RapidOCR 的检测框是碎片（`蛋白质`、`0g`、`0%` 分开）。`RapidOcrRows` 以营养关键词为锚点，按顶部距离与水平间隔把右侧数值归到最近锚点；行置信度取锚点及其附件的**最低**值，因此低分数字不会因高分标签被掩盖。对宏量锚点的 `bo/b0/Og/0` 等零克混淆保守规范成 `0g`。
+- `ScanStatus.Processing/Ready/Failed` 驱动 `ScanPage`；每屏仍只有一个 `primaryContainer` hero（失败态改用 `errorContainer` 语义色）。字段 `confidence < 65` 或为空显示「需确认」pill；表前低置信度促销词会被清空而不是当食品名。
 - `OcrDraft` 只预填可验证的打印值；保存继续走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → 既有 Editor（自动选中 OCR 食物）→ Today。
-- 构建注意：Windows aapt2 的 `-A` 会给资产子目录写反斜杠，故 `build.ps1/sh` 手动写 `assets/...` zip entry；原生库写 `lib/<abi>/*.so` 且 manifest `extractNativeLibs=true`。详见 [OCR.md](OCR.md)。
+- 构建注意：Windows aapt2 的 `-A` 会给资产子目录写反斜杠，故 `build.ps1/sh` 从 App assets 与 OCR AAR assets 手动写 `assets/...` zip entry；原生库写 `lib/<abi>/*.so` 且 manifest `extractNativeLibs=true`。详见 [OCR.md](OCR.md)。
 
 ## 已知边界
 

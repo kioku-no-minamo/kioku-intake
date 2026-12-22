@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Fetch / verify the pinned offline OCR artifacts.
+"""Fetch / verify the pinned offline OCR artifact.
 
-Artifacts:
-  third_party/ocr/tesseract4android-4.9.0.aar
-    Tesseract4Android 4.9.0 (Tesseract 5.5.1), Apache-2.0
-  app/src/main/assets/tessdata/{eng,chi_sim}.traineddata
-    tessdata_fast LSTM models, Apache-2.0
+  third_party/ocr/rapidocr-android-onnx-1.3.0.aar
+    RapidOcrAndroidOnnx 1.3.0 (Apache-2.0), a self-contained Android library:
+      - Java/Kotlin wrapper classes
+      - ONNX Runtime + libRapidOcr native libraries for 4 ABIs
+      - PaddleOCR PP-OCRv3 det/rec + v2 cls models and ppocr_keys_v1.txt
+
+The AAR already carries the models, so no files are copied/downloaded at runtime.
+The app reads the model/dictionary assets directly through AssetManager.
 
 Usage:
     python tools/fetch_ocr_artifacts.py          # download missing/mismatched
     python tools/fetch_ocr_artifacts.py --check  # verify local files only
 
-The AAR and models are vendored so APK builds and OCR run offline. Keep their
-licenses in third_party/licenses/ and THIRD_PARTY_NOTICES.md when redistributing.
+Keep the license in third_party/licenses/ and THIRD_PARTY_NOTICES.md when
+redistributing. Model copyright belongs to PaddleOCR (Apache-2.0).
 """
 from __future__ import annotations
 
@@ -26,28 +29,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 ARTIFACTS = [
     (
-        ROOT / "third_party/ocr/tesseract4android-4.9.0.aar",
-        "https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar",
-        "bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a",
+        ROOT / "third_party/ocr/rapidocr-android-onnx-1.3.0.aar",
+        "https://github.com/RapidAI/RapidOcrAndroidOnnx/releases/download/1.3.0/OcrLibrary-1.3.0-release.aar",
+        "735efdaeb7e43591eeabbb52d34064dea68aa0fcfc4554d04a0bfe44334e6e18",
     ),
     (
-        ROOT / "app/src/main/assets/tessdata/eng.traineddata",
-        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata",
-        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-    ),
-    (
-        ROOT / "app/src/main/assets/tessdata/chi_sim.traineddata",
-        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata",
-        "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
-    ),
-    (
-        ROOT / "third_party/licenses/Tesseract4Android-LICENSE.txt",
-        "https://raw.githubusercontent.com/adaptech-cz/Tesseract4Android/master/LICENSE",
-        None,
-    ),
-    (
-        ROOT / "third_party/licenses/tessdata_fast-LICENSE.txt",
-        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/LICENSE",
+        ROOT / "third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt",
+        "https://raw.githubusercontent.com/RapidAI/RapidOcrAndroidOnnx/main/LICENSE",
         None,
     ),
 ]
@@ -81,7 +69,7 @@ def main() -> int:
         partial = path.with_suffix(path.suffix + ".part")
         request = urllib.request.Request(url, headers={"User-Agent": "kioku-intake-ocr-fetcher/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=180) as response, partial.open("wb") as out:
+            with urllib.request.urlopen(request, timeout=240) as response, partial.open("wb") as out:
                 while True:
                     chunk = response.read(1024 * 1024)
                     if not chunk:
@@ -101,7 +89,7 @@ def main() -> int:
         for p in problems:
             print("  -", p)
         return 1
-    print("OCR artifacts OK (AAR + eng/chi_sim traineddata + licenses)")
+    print("OCR artifacts OK (RapidOCR Android ONNX AAR + license)")
     return 0
 
 

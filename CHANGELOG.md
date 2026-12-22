@@ -1,6 +1,20 @@
 # Changelog
 
+## v0.3.0 · 2026-12-22
+
+### 修复：真实瓶装标签 OCR 不可用
+
+- 实测反馈：v0.2.0 Tesseract 在真实瓶照上 0 字段 / 38%。排查确认整图 Tesseract、局部裁剪、灰度/对比度/锐化、2×/3×、fast/best 模型均无法可靠读出中文营养行与零值。
+- **替换 OCR 引擎为 RapidOcrAndroidOnnx 1.3.0**：ONNX Runtime + RapidOcr 原生库 + PaddleOCR PP-OCRv3 检测/识别 + v2 方向模型，四 ABI 自包含 AAR；完全移除 Tesseract AAR、traineddata 与相关许可。
+- 新预处理：输入保留至 3000 长边、EXIF、BT.601 亮度、1% 截尾自动对比度、LANCZOS 放大（真实瓶照 1773×2364 → 3546×4728 灰度）；小字检测阈值调低。
+- 新增纯 Kotlin `RapidOcrRows`：按营养素关键词锚点把 OCR 的独立文字框归并为可解析行，解决两栏营养表 y 交错、独立 `0g`/`1%` 小框与重叠重复识别。
+- 对宏量锚点的 `bo`/`b0` 等零克 OCR 混淆做保守 `0g` 归一；行置信度取所附片段最低分，使低分数字标 Review。低置信度促销词不再作为食品名。
+- 用户真实瓶照（曲瓶/反光/手持）：自动填入 **Serving 100 ml、Energy 28.44 kcal（119 kJ÷4.184）、Protein 0 g、Carbs 7 g、Fat 0 g**；蛋白/脂肪因 OCR 置信度 58 标「需确认」，名称留空需手填。填名保存后成功进入摄入页并记入 Today。
+- 自动测试：OCR parser + 几何行测试 **340 passed**；其余 shared/domain/i18n/M3E/资产校验通过。
+
 ## v0.2.0 · 2026-12-22
+
+> 已被 v0.3.0 取代：Tesseract 在合成样例上可用，但真实瓶装标签实测 0 字段，不建议使用 v0.2.0 APK 做真实 OCR。
 
 ### 实验性离线 OCR
 

@@ -1,10 +1,28 @@
 # kioku-intake · 验证记录
 
-环境：Windows，android-37.0 / build-tools 36.0.0，kotlinc 2.4.21，JRE 25；模拟器 Medium_Phone_API_37.0（Android 17 / API 37，1080×2400，420dpi）。
+环境：Windows，android-37.0 / build-tools 36.0.0，kotlinc 2.4.21，JRE 25；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，1080×2400，420dpi，x86_64）。
 
-## v0.2.0 · 离线 OCR
+## v0.3.0 · RapidOCR 修复真实瓶照
 
-最终产物：`KiokuIntake-0.2.0.apk`，**27,706,603 bytes**，SHA-256 `9691EA5133A05C91764D0A3700A9D7819D6CBF51C5303A4CC6A7C46E2E630530`。`apksigner verify` v2/v3 通过；`aapt2 dump permissions` 只有 package 行，无任何 uses-permission；`versionCode=2 / versionName=0.2.0 / minSdk=26 / targetSdk=36`。
+最终产物：**`KiokuIntake-0.3.0.apk`，51,106,667 bytes**，SHA-256 `17027D56EF7EC2D5F755ACA49F16B021A0222FB9799B167478E7E3978CF36BB0`。`apksigner verify` v2/v3 通过；`aapt2 dump permissions` 只有 package 行，无任何 uses-permission；versionCode 3 / versionName 0.3.0，targetSdk 36。
+
+### 问题与修复证据
+
+v0.2.0（Tesseract）在用户真实瓶照上：**0 fields found, 6 need review, mean confidence 38%**，确认不可用。本地用 Tesseract 5.4 CLI 对原图/营养表裁剪/灰度/自动对比度/锐化/2×/3×/fast/best 模型 sweep：合成图可读，但这张瓶照中文行名仍大量误读、零值缺失，7.0g 被读成 70g，故不是单纯缺预处理。v0.3.0 改用 RapidOCR Android ONNX（PaddleOCR PP-OCRv3）并移除 Tesseract。
+
+RapidOCR 对整张用户原图（非手工裁剪，`IMG20261221224853.jpg` 的工作区副本）在模拟器实机 app 内识别：约 9–10 秒返回，然后经锚点行重组与解析：
+
+| 锚点行（行置信度） | 来源要点 | App 草稿字段 |
+| --- | --- | --- |
+| `能量 119kJ 1%`（81） | RapidOCR 检测到能量锚点、119kJ 数值框；kJ→kcal | Energy `28.44`，已识别 |
+| `蛋白质 0g 0%`（58） | 数值 token `0g` 置信度低 → 行最低分 | Protein `0` + Review |
+| `脂肪 0g 0%`（58） | OCR 把 0g 读成 `bo`，宏量零克容错规范为 `0g`，仍保留低置信度 | Fat `0` + Review |
+| `碳水化合物 7.0g 2%`（71） | 正确的右栏锚点与 7.0g 数值框，未混入 6.9g 糖子行 | Carbs `7`，已识别 |
+| `每100mL` header | 表头单独保留，不被并入能量行 | Serving `100 ml`，已识别 |
+
+- 最终 APK 复测 Hero：**5 fields found, 3 need review，Mean confidence 61%**。Name 留空 + Review（低分促销/装饰文本 `圆乐`44、`6`75、`15`73 被丢弃或作为独立原文，不冒充商品名）；Serving `100 ml`；Energy `28.44`；Protein `0` Review；Carbs `7`；Fat `0` Review。真值对照标签：每100mL 119kJ、蛋白质0g、脂肪0g、碳水7.0g — **4/4 宏量字段值正确预填**。
+- 填 Name=`IcedGrapefruitTea` 后 Save and log intake → Editor 已选中 OCR 食物，预览 28.4 kcal / Protein 0 g / Carbs 7 g / Fat 0 g / Per serving 100 ml；Save intake → Today 合计 415.6 kcal（既有 OriginalOats 387.19 + 本次 28.44）、2 entries、1,584.4 remaining。升级到最终 v0.3.0 `install -r` 后数据保留（415.6 / 2 entries），再次用同一真实原图 OCR 得到一致字段。
+- 最终构建 `adb logcat -d | grep KiokuOcrRaw` = **0**（调试原始框日志已删除）；`AndroidRuntime:E`、`libc:F` 无崩溃。识别文本只在 Activity 内存，不写日志/DB/缓存。
 
 ### 自动检查
 
@@ -12,70 +30,25 @@
 | --- | --- |
 | kioku-design | 29 passed，0 failed |
 | Intake domain | 49 passed，0 failed |
-| OCR parser（`tools/test_ocr_parser.ps1`） | **325 passed，0 failed**；含中文 kJ→kcal、英文 FDA 子行跳过、低置信度、表头单位、OCR 干焦/干卡形近字等 |
+| OCR parser + `RapidOcrRows`（`tools/test_ocr_parser.ps1`） | **340 passed，0 failed**；含真实瓶照 RapidOCR 框坐标/置信度回归：能量119kJ→28.44、蛋白0g、脂肪`bo`→0g、碳水7.0g、低分字段 flagged、促销词不附着营养行；含英文 FDA 子行跳过、低置信度、kJ换算等 |
 | `check_i18n.py` | UI 161/161 key、食物 24/24 key 对齐；占位符一致；无第二人称/感叹号/emoji；Noto SC 覆盖全部 L.kt 非 ASCII |
-| `check_m3e.py` | 18 个 Kotlin 文件；每页唯一 hero（含 ScanPage）；无 AndroidX/Compose/Gradle；39 个 Rounded `ic_*.xml`（36 个生成 + 3 launcher）；manifest 无 permission |
-| `fetch_material_icons.py --check` | 36 个生成图标合法；新增 scan=`document_scanner`、gallery=`photo_library`、refresh=`refresh` |
-| `fetch_ocr_artifacts.py --check` | AAR SHA-256 `BCE5…CB2A`；eng SHA-256 `7D43…70B2`；chi_sim `A5FC…F730`；许可证存在 |
-| `build.ps1` | 23 个 Kotlin 源文件（18 App + 5 shared），104 个 class；AAR Java API 合入 DEX |
-| APK packaging | 16 个 native `.so`（arm64-v8a / armeabi-v7a / x86 / x86_64 各 4 个）；assets 两项 `assets/tessdata/*.traineddata` 路径全为正斜杠，无 backslash asset entry；`extractNativeLibs=true` |
-| 升级安装 | v0.1.0 数据上的 `adb install -r` v0.2.0 成功，OCR 保存的 OriginalOats 摄入仍为 387.2 kcal / 1 entry，重启无崩溃 |
+| `check_m3e.py` | 19 个 Kotlin 文件；每页唯一 hero；无 AndroidX/Compose/Gradle；39 个 Rounded `ic_*.xml`；manifest 零 permission |
+| `fetch_ocr_artifacts.py --check` | RapidOcrAndroidOnnx AAR SHA-256 `735efdaeb7e43591eeabbb52d34064dea68aa0fcfc4554d04a0bfe44334e6e18`；Apache-2.0 许可文件存在 |
+| `build.ps1` | 24 个 Kotlin 源（19 App + 5 shared），112 个 class；APK 构建/签名成功 |
+| APK packaging | 8 个 native `.so`：每个 ABI（arm64-v8a / armeabi-v7a / x86 / x86_64）含 `libonnxruntime.so` + `libRapidOcr.so`；assets 为 `ch_PP-OCRv3_det_infer.onnx`(2,432,880)、`ch_PP-OCRv3_rec_infer.onnx`(10,690,752)、`ch_ppocr_mobile_v2.0_cls_infer.onnx`(585,532)、`ppocr_keys_v1.txt`(26,249)；无 Tesseract 资产 |
 
-### 真机级模拟器实测
+### v0.3.0 边界
 
-在 Android API 37 x86_64 模拟器上通过 `ACTION_OPEN_DOCUMENT` 系统文档选择器选取 `Download` 下的合成营养标签 PNG，Tesseract 本地 native 库成功加载并返回结果：
+- 只实测一张真实瓶照（用户给的这张）；没有多品牌/多光照准确率统计。OCR 仍可能误读，Review 标记与人工核对必须保留。
+- 瓶身真实产品名在营养表下方，目前名称只从表上方候选，故需手动填；促销 logo 不会被误当名称。营养值与份量基准自动预填正确。
+- 只解析能量/蛋白质/碳水/脂肪；糖、钠、维生素识别到了也不会作为总营养写入。无相机/裁剪，只从系统文档选择器选图。全程离线，无 INTERNET 权限。
+- RapidOCR 原生引擎/模型驻留进程、无显式 release API；输入/标注 Bitmap 生命周期按 Activity/GC 管理；退出后旧后台结果由 generation 丢弃。
 
-**中文标签**（`原味燕麦片`，每100克）：识别原文含 `能量 1620干焦 19%`、`蛋白质 12.5克 21%`、`脂肪 8.0克 13%`、`碳水化合物 65.0克`、`钠 50毫克 3%`（NRV 列有 OCR 误读但不参与字段）。解析器把 OCR `干焦` 容错为 kJ，并换算能量：
+## v0.2.0 · Tesseract OCR（已被 v0.3.0 取代，勿作为真实照片可用版本）
 
-- Hero：**5 fields found, 1 need review，Mean confidence 87%**。
-- 自动填入：Serving `100 g`、Energy `387.19`、Protein `12.5`、Carbs `65`、Fat `8`。
-- Name 留空 + `Review` pill（粗体商品名未被 Tesseract 识别）；不编造名称。手动输入 `OriginalOats` → Save and log intake → Editor 已选中该自定义食物，预览 387.2 kcal；Save intake → Today 总 387.2 kcal / 1,612.8 remaining / 1 entry，宏量 12.5 g / 65 g / 8 g 正确进入进度。
+v0.2.0 APK：27,706,603 bytes，SHA-256 `9691EA5133A05C91764D0A3700A9D7819D6CBF51C5303A4CC6A7C46E2E630530`，提交 `5a470c1`。自动测试当时 325 passed，并在**合成的清晰标签**上成功（英文6/6、中文5/6），但真实瓶照实测 0/6、38%，因此 v0.3.0 替换引擎并撤回其可用性声明。历史 APK 本地已删除，Tesseract AAR/traineddata/许可已从工作树移除；仅保留历史提交与变更记录。
 
-**英文营养标签**（`Crunchy Granola`，Serving size 1/2 cup (60g)，Calories 280，Total Fat 9g，Saturated Fat 1.5g，Trans Fat 0g，Total Carbohydrate 42g，Dietary Fiber 5g，Total Sugars 12g，Protein 8g）：
+## v0.1.0 · 基础功能回归（历史）
 
-- Hero：**6 fields found, 0 need review，Mean confidence 95%**。
-- 草稿：Name `Crunchy Granola`、Serving `Serving size 1/2 cup (60g)`、Energy `280`、Protein `8`、Carbs `42`、Fat `9`。
-- 实测确认 Total Fat / Total Carbohydrate 取的是合计而非子行；字段顺序对应 UI Protein / Carbs / Fat。
-
-OCR 过程中 `adb logcat -s AndroidRuntime:E libc:F` 无崩溃、无 native 崩溃；图片预览、需确认 pills、原图预览、重新选择与取消按钮均由 UI Automation 验证可见。
-
-### OCR 明确限制
-
-- 只测了两张合成清晰图 + x86_64 模拟器；未在真实手机或真实包装照片上做准确率评估。中文大标题漏识是已观察到的限制，名称需手填。
-- 仅支持离线 label 草稿；不解析钠/维生素/配料，不做拍摄、裁剪编辑或条码。
-- 没有保存 OCR 原图/识别文本；识别文本不进日志。仅模型文件复制到 app 私有 `files/ocr-engine/tessdata` 以加载 native 引擎。
-
-## v0.1.0 · 自动检查（历史）
-
-| 检查 | 结果 |
-| --- | --- |
-| `shared/tools/test_design.ps1` | 29 passed，0 failed |
-| `tools/test_intake.ps1`（纯 JVM） | 49 passed，0 failed；validator bounds 与 PRODUCT.md 一致 |
-| `python tools/check_i18n.py` | 134/134 UI key 对齐；24/24 食物 key 对齐；占位符一致；无第二人称 / 感叹号 / emoji；Noto SC 覆盖 L.kt 全部非 ASCII 字符 |
-| `python tools/check_m3e.py` | 15 个 Kotlin 文件；每页一个 hero；无 AndroidX/Compose/Gradle；36 个 `ic_*.xml` 中含 33 个生成的 Rounded 图标；manifest 无 permission |
-| `python tools/fetch_material_icons.py --check` | 33 个 XML，960 viewport / translateY / 非空 pathData 全部通过 |
-| `build.ps1` | 20 个 Kotlin 源文件（15 App + 5 shared）；80 个 class；APK 生成成功 |
-| `apksigner verify --verbose --print-certs` | Verifies；APK Signature Scheme v2/v3 |
-| `aapt2 dump badging` / `dump permissions` | package `com.kiokunominamo.intake`，versionName 0.1.0，targetSdk 36，launchable MainActivity；无 uses-permission（含 INTERNET） |
-
-## 模拟器手工 / UI Automation 证据
-
-实际通过 adb + uiautomator 操作，并保留 `shots/`（本地、gitignore）：
-
-1. **全新安装（AC-01）**：首页英文默认 Today，合计 0 kcal，目标 2,000 kcal，四餐均为空，导航 4 项，FAB 可点；无 AndroidRuntime 崩溃。
-2. **新建（AC-02）**：FAB → New intake → 选择晚餐 Egg → 份量 +0.5 两次，预览由 70 变 140 kcal / 宏量同步；返回后重开选择 Cooked rice → 选 Lunch → 份量 1.5 → 保存。首页 261 kcal、1,739 remaining、1 entry、Lunch 261 kcal；行显示 Cooked rice、×1.5、261 kcal。
-3. **重启持久化（AC-03）**：force-stop + 重新启动，261 kcal 摄入仍在；后续验证 plan 1800、中文、Sakura Dark + AMOLED 设置同样跨重启保留。
-4. **编辑 / 删除（AC-04）**：自建食物 TestBowl 320 kcal 录入后，点行进入 Edit intake，改 Breakfast、份量 1 → 0.5，预览 160 kcal，保存后总 421 kcal、该行进入早餐组；再次进入删除（先 Cancel 确认保留，再确认 Delete），总回到 261 kcal、1 entry、1,739 remaining。
-5. **自定义食物（AC-05）**：表单空提交显示 `Invalid name`；超范围能量显示 `Invalid energy value`（期间因空 Fat 字段出现 `Invalid nutrient value`，域层拒绝非法状态）；按 12.5/9.5/17.5 填齐后保存成功，食物库 25 种（24 built-in + 1 custom），可搜索并录入，预览和宏量按份量计算正确。删除 SnapFood 后库回到 24/0，但历史晚餐条目仍显示 SnapFood 名称、1piece 份量与 123 kcal。
-6. **非法计划（AC-06）**：Plan 页能量改 0 → 保存显示 `Energy target must be a whole number from 1 to 20000`，数据未写入；改 1800 保存成功并 Toast；Today 立即显示 1,800 目标、1,539 remaining；重启后保持。
-7. **日期隔离（AC-07）**：点前一天 → 标题 `每日摄入` / `当日摄入`，0 kcal、0 条，计划仍 1800；点后一天回 Today 显示 261；再前一天后点 `回到今天` 一步返回当天。UI 自动化只操作了相邻日期与返回，数据库以 epoch day 为过滤键。
-8. **外观（AC-12）**：Kioku / Follow system / Dynamic Color（API37）初始生效；点 Sakura chip 后 Dynamic 自动关闭，摘要 `Sakura · Follow system`；切 Dark → 深色 Sakura；切 AMOLED → 摘要 `Dark · AMOLED`，surface 纯黑；回 Today 深色 hero/FAB/导航均更新，状态栏图标为浅色。再切中文并开 Dynamic Color，摘要 `深色 · 动态取色 · AMOLED`，首页主题色由 Sakura 粉变为系统动态蓝灰，说明系统色阶被采用。
-9. **语言（AC-13）**：切简体中文后 Settings / Today / Foods / 对话框 / 导航 / FAB contentDescription 全部更新；`今日摄入` `每日计划 … 剩余 …` `餐次` `暂无记录` 等中文显示正常；橄榄油所在 Noto SC 字形已补全。
-
-v0.1.0 APK：`KiokuIntake-0.1.0.apk`，10,788,617 bytes，SHA-256 `A4805CBF02D63CA194C7851189C6179C28200BE6754911FDDD3A35F05666FEB5`（历史交付，不在 v0.2.0 最终产物中）。
-
-## v0.1.0 · 未进行
-
-- 未在实体 OnePlus 真机安装；只有 Android API 37 模拟器。
-- 未对所有 7 个预设逐一截图；共享设计库单测覆盖 7 个唯一预设、Dynamic、AMOLED 解析。UI 实测 Kioku 浅色、Sakura 深色、Sakura AMOLED、Dynamic Color 深色。
-- 未验证字体倍率 1.3/1.5 的视觉矩阵；布局全部 wrap_content + TypeRole，需后续设备验收。
+- shared 设计测试29、domain49通过；真实模拟器手工验证新增/编辑/删除/重启持久化/日期隔离/自定义食物/计划校验/7主题与AMOLED/语言切换/i18n/M3E/签名零权限。v0.1.0 APK 10,788,617 bytes，SHA-256 `A4805CBF02D63CA194C7851189C6179C28200BE6754911FDDD3A35F05666FEB5`，提交 `0803d88`。
+- 未在实体手机做完整回归；模拟器 API37 x86_64。无 AndroidX/Compose/Gradle；OCR 之外的领域逻辑与 UI 设计约束保持不变。

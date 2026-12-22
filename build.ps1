@@ -44,7 +44,7 @@ $KotlinHome = Join-Path $Toolchain "kotlin\kotlinc"
 $Kotlinc = Join-Path $KotlinHome "bin\kotlinc.bat"
 $StdLib = Join-Path $KotlinHome "lib\kotlin-stdlib.jar"
 $Keystore = Join-Path $Toolchain "keystore\debug.keystore"
-$OcrAar = Join-Path $Proj "third_party\ocr\tesseract4android-4.9.0.aar"
+$OcrAar = Join-Path $Proj "third_party\ocr\rapidocr-android-onnx-1.3.0.aar"
 
 $Manifest = Join-Path $Proj "app\src\main\AndroidManifest.xml"
 $ResDir = Join-Path $Proj "app\src\main\res"
@@ -124,7 +124,7 @@ foreach ($tool in @(
         @{ Name = "kotlinc"; Path = $Kotlinc },
         @{ Name = "kotlin-stdlib.jar"; Path = $StdLib },
         @{ Name = "debug.keystore"; Path = $Keystore },
-        @{ Name = "tesseract4android AAR"; Path = $OcrAar })) {
+        @{ Name = "RapidOCR Android AAR"; Path = $OcrAar })) {
     if (-not (Test-Path $tool.Path)) {
         throw "missing $($tool.Name): $($tool.Path)  (see README > Windows build)"
     }
@@ -152,17 +152,18 @@ foreach ($d in @("res", "gen", "classes", "dex")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Work $d) | Out-Null
 }
 
-# OCR dependency: extract the Java classes and native libraries from the vendored
-# Tesseract4Android AAR. No Gradle/AAR merger is needed: the OCR manifest only
-# declares a minSdk, and the Java API is compiled into our single classes.dex.
+# OCR dependency: extract the Java classes, native ONNX/Paddle inference libraries
+# and PaddleOCR models from the vendored RapidOCR Android AAR. No Gradle/AAR
+# merger is needed; its tiny manifest only declares a minSdk and the Java API is
+# compiled into our single classes.dex.
 Write-Step "extract OCR AAR"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $ocrDir = Join-Path $Work "ocr-aar"
 [System.IO.Compression.ZipFile]::ExtractToDirectory($OcrAar, $ocrDir)
 $ocrJar = Join-Path $ocrDir "classes.jar"
 $ocrJni = Join-Path $ocrDir "jni"
-if (-not (Test-Path $ocrJar)) { throw "Tesseract4Android classes.jar missing" }
-if (-not (Test-Path (Join-Path $ocrJni "x86_64\libtesseract.so"))) { throw "OCR x86_64 native libraries missing" }
+if (-not (Test-Path $ocrJar)) { throw "RapidOCR classes.jar missing" }
+if (-not (Test-Path (Join-Path $ocrJni "x86_64\libRapidOcr.so"))) { throw "OCR x86_64 native libraries missing" }
 
 # ------------------------------------------------------------------ resources
 Write-Step "aapt2 compile"
@@ -281,11 +282,23 @@ try {
             $zip, $lib.FullName, $entryPath,
             [System.IO.Compression.CompressionLevel]::Optimal)
     }
+    # PaddleOCR models + dictionary are assets at the root of the AAR. The native
+    # AssetManager reads them directly; no copy-to-filesDir step is required.
+    $ocrAssets = Join-Path $ocrDir "assets"
+    if (-not (Test-Path (Join-Path $ocrAssets "ch_PP-OCRv3_det_infer.onnx"))) { throw "OCR model assets missing" }
+    foreach ($asset in (Get-ChildItem -Recurse -Path $ocrAssets -File)) {
+        $relAsset = $asset.FullName.Substring($ocrAssets.Length + 1).Replace('\', '/')
+        $entryPath = "assets/$relAsset"
+        $old = $zip.GetEntry($entryPath)
+        if ($old) { $old.Delete() }
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $asset.FullName, $entryPath,
+            [System.IO.Compression.CompressionLevel]::Optimal)
+    }
 
     # Bundle assets manually with canonical forward-slash paths. aapt2.exe on
     # Windows emits backslashes for asset subdirectories, which AssetManager
-    # cannot open ("tessdata\eng.traineddata"). Writing Zip entries ourselves
-    # keeps "assets/tessdata/eng.traineddata" portable.
+    # cannot open them. Writing Zip entries ourselves keeps asset paths portable.
     if (Test-Path $AssetDir) {
         foreach ($asset in (Get-ChildItem -Recurse -Path $AssetDir -File)) {
             $relAsset = $asset.FullName.Substring($AssetDir.Length + 1).Replace('\', '/')

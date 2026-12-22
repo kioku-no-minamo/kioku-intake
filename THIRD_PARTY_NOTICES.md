@@ -10,8 +10,8 @@ Third-party assets remain under their own licenses:
 | **Roboto** (Regular / Medium / Bold) | `res/font/roboto_*.ttf` | [googlefonts/roboto](https://github.com/googlefonts/roboto) | Apache License 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) · [Roboto-LICENSE.txt](Roboto-LICENSE.txt) |
 | **Material Symbols Rounded** | generated `res/drawable/ic_*.xml` | [google/material-design-icons](https://github.com/google/material-design-icons) | Apache License 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | **Noto Sans SC / Noto Sans JP** | `res/font/noto_sc_*.ttf`, `res/font/noto_jp_*.otf` | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) · [google/fonts](https://github.com/google/fonts) | SIL Open Font License 1.1 | [licenses/OFL-1.1.txt](licenses/OFL-1.1.txt) |
-| **Tesseract4Android 4.9.0** (Tesseract 5.5.1, Leptonica, libjpeg, libpng native libraries) | `third_party/ocr/tesseract4android-4.9.0.aar` → packaged `lib/<abi>/*.so` + Java API | [adaptech-cz/Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) · [tesseract-ocr/tesseract](https://github.com/tesseract-ocr/tesseract) | Apache License 2.0 (native dependencies retain their upstream licenses) | [third_party/licenses/Tesseract4Android-LICENSE.txt](third_party/licenses/Tesseract4Android-LICENSE.txt) · [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| **tessdata_fast `eng` + `chi_sim` traineddata** | `app/src/main/assets/tessdata/*.traineddata` (copied to app files on first OCR use) | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) | Apache License 2.0 | [third_party/licenses/tessdata_fast-LICENSE.txt](third_party/licenses/tessdata_fast-LICENSE.txt) |
+| **RapidOcrAndroidOnnx 1.3.0** (RapidOCR Android wrapper, ONNX Runtime native libraries, libRapidOcr) | `third_party/ocr/rapidocr-android-onnx-1.3.0.aar` → packaged Java API + `lib/<abi>/libonnxruntime.so` + `lib/<abi>/libRapidOcr.so` | [RapidAI/RapidOcrAndroidOnnx](https://github.com/RapidAI/RapidOcrAndroidOnnx) · [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | Apache License 2.0 (wrapper repository); ONNX Runtime MIT | [third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt](third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt) · [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| **PaddleOCR PP-OCRv3 models** (`ch_PP-OCRv3_det_infer.onnx`, `ch_PP-OCRv3_rec_infer.onnx`, `ch_ppocr_mobile_v2.0_cls_infer.onnx`, `ppocr_keys_v1.txt`) | embedded in the RapidOcrAndroidOnnx AAR below `assets/`; read directly via AssetManager | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache License 2.0 (model copyright belongs to PaddleOCR; see RapidOCR upstream notice) | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
 ## Attribution notes
 
@@ -30,12 +30,14 @@ Third-party assets remain under their own licenses:
   launcher background / foreground / monochrome drawables are reused from the
   Kioku Ledger asset set. They are original works for kioku-no-minamo and
   covered by this project's MIT license.
-- **Offline OCR.** Tesseract4Android is vendored as a pinned AAR and extracted
-  by the manual build scripts; its Java API is compiled into the app's DEX and
-  its four native `.so` libraries are packaged per ABI. Version, sizes and
-  SHA-256 checksums are pinned by `tools/fetch_ocr_artifacts.py`. The fast
-  `eng` and `chi_sim` models are copied from assets into app-private storage
-  once on first use. OCR stays on-device; no network service is called.
+- **Offline OCR.** RapidOcrAndroidOnnx 1.3.0 is vendored as a pinned AAR and
+  extracted by the manual build scripts. Its Java API is compiled into the
+  app's DEX, `libonnxruntime.so` + `libRapidOcr.so` are packaged per ABI, and
+  the PaddleOCR PP-OCRv3 detection/recognition models plus dictionary are
+  packaged under `assets/` and read directly through AssetManager. Version and
+  SHA-256 are pinned by `tools/fetch_ocr_artifacts.py`. OCR stays on-device; no
+  network service is called and no model is downloaded at runtime. The previous
+  v0.2.0 Tesseract dependency was removed from the working tree in v0.3.0.
 - **Other runtime libraries.** Aside from the OCR dependency above, only
   Android framework APIs and the pure-Kotlin `kioku-design` submodule are used.
 

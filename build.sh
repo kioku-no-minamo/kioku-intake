@@ -9,7 +9,7 @@ BT="$SDK/build-tools/35.0.0"
 STDLIB="/data/data/com.termux/files/usr/opt/kotlin/lib/kotlin-stdlib.jar"
 KEYSTORE="$HOME/.android/debug.keystore"
 OUT="$PROJ/build"
-OCR_AAR="$PROJ/third_party/ocr/tesseract4android-4.9.0.aar"
+OCR_AAR="$PROJ/third_party/ocr/rapidocr-android-onnx-1.3.0.aar"
 OCR_DIR="$OUT/ocr-aar"
 OCR_JAR="$OCR_DIR/classes.jar"
 MIN_SDK=26
@@ -25,8 +25,8 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 echo "==> extract OCR AAR"
 if [ ! -f "$OCR_AAR" ]; then echo "!! missing $OCR_AAR"; exit 1; fi
 mkdir -p "$OCR_DIR"
-unzip -q -o "$OCR_AAR" classes.jar 'jni/*' -d "$OCR_DIR"
-if [ ! -f "$OCR_JAR" ]; then echo "!! Tesseract4Android classes.jar missing"; exit 1; fi
+unzip -q -o "$OCR_AAR" classes.jar 'jni/*' 'assets/*' -d "$OCR_DIR"
+if [ ! -f "$OCR_JAR" ]; then echo "!! RapidOCR classes.jar missing"; exit 1; fi
 
 echo "==> aapt2 compile"
 # --dir 会把**所有**资源都编进去（包括 res/font/*.ttf）。
@@ -94,6 +94,7 @@ cp -R "$OUT/ocr-aar/jni/." "$OUT/lib/"
 # Add assets from a staged copy so archive paths are assets/<...> with forward slashes.
 mkdir -p "$OUT/assets"
 cp -R "$PROJ/app/src/main/assets/." "$OUT/assets/"
+cp -R "$OCR_DIR/assets/." "$OUT/assets/"
 rm -f "$OUT/assets/.gitkeep"
 ( cd "$OUT" && zip -q -r "$OUT/app-unsigned.apk" assets )
 zipalign -f -p 4 "$OUT/app-unsigned.apk" "$OUT/app-aligned.apk"

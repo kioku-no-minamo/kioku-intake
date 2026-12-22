@@ -756,6 +756,73 @@ fun main() {
     val confusedKcal = chineseEnergy("能量 120干卡 6%")
     expect("OCR 干卡 variant is matched as 千卡", confusedKcal.kcal, "120")
 
+    // ---- RapidOCR box geometry on the real bottle label (coordinates observed on device) ----
+    fun piece(text: String, confidence: Int, left: Float, top: Float, right: Float, bottom: Float) =
+        OcrPiece(text, confidence, left, top, right, bottom)
+    val realLabelPieces = listOf(
+        piece("圆乐", 44, 1025f, -50f, 2375f, 404f),
+        piece("锁鲜·冷榨批", 86, 1768f, 1462f, 2365f, 1627f),
+        piece("营养成分表", 80, 1194f, 1716f, 1709f, 1820f),
+        piece("项目", 57, 841f, 1797f, 963f, 1863f),
+        piece("每100mLNRV%", 82, 981f, 1797f, 1431f, 1891f),
+        piece("项目", 68, 1420f, 1818f, 1601f, 1912f),
+        piece("每100mLNRV%", 81, 1755f, 1845f, 2147f, 1945f),
+        piece("能量", 83, 832f, 1885f, 904f, 1957f),
+        piece("119kJ", 86, 1035f, 1888f, 1212f, 1973f),
+        piece("1%", 81, 1322f, 1908f, 1428f, 1988f),
+        piece("碳水化合物", 85, 1472f, 1930f, 1792f, 2017f),
+        piece("7.0g", 71, 1857f, 1948f, 1972f, 2030f),
+        piece("蛋白质", 86, 816f, 1961f, 932f, 2041f),
+        piece("2%", 82, 2067f, 1964f, 2148f, 2041f),
+        piece("0g", 58, 1129f, 1982f, 1210f, 2084f),
+        piece("0%", 84, 1319f, 1987f, 1427f, 2074f),
+        piece("696", 49, 1830f, 1990f, 2024f, 2159f),
+        piece("—糖", 77, 1458f, 2007f, 1654f, 2097f),
+        piece("脂肪", 82, 801f, 2036f, 885f, 2114f),
+        piece("0%", 84, 1317f, 2070f, 1424f, 2155f),
+        piece("bo", 58, 1151f, 2073f, 1203f, 2169f),
+        piece("24mg", 57, 1801f, 2086f, 2013f, 2232f),
+        piece("钠", 76, 1458f, 2090f, 1540f, 2173f),
+        piece("1%", 83, 2078f, 2116f, 2157f, 2192f),
+        piece("一饱和脂肪", 80, 814f, 2119f, 1045f, 2206f),
+        piece("0", 54, 1129f, 2150f, 1163f, 2207f),
+        piece("0%", 84, 1308f, 2153f, 1420f, 2241f),
+        piece("b0", 62, 1143f, 2154f, 1197f, 2239f),
+        piece("维生素C", 87, 1459f, 2177f, 1704f, 2258f),
+        piece("8.0mg", 80, 1801f, 2182f, 1991f, 2283f),
+        piece("8%", 82, 2075f, 2194f, 2158f, 2275f)
+    )
+    val realRows = RapidOcrRows.assemble(realLabelPieces)
+    val energyRow = realRows.firstOrNull { it.text.startsWith("能量") }
+    check("real bottle: energy row keeps label and 119kJ", energyRow?.text?.contains("119kJ") == true, energyRow?.text ?: "missing")
+    val proteinRow = realRows.firstOrNull { it.text.startsWith("蛋白质") }
+    check("real bottle: protein 0g stays its own row", proteinRow?.text?.startsWith("蛋白质 0g") == true, proteinRow?.text ?: "missing")
+    val fatRow = realRows.firstOrNull { it.text.startsWith("脂肪") }
+    expect("real bottle: OCR bo normalized to 0g for fat", fatRow?.text?.split(" ")?.getOrNull(1) ?: "", "0g")
+    val carbsRow = realRows.firstOrNull { it.text.startsWith("碳水化合物") }
+    check("real bottle: carbs 7.0g stays with carbohydrates", carbsRow?.text?.contains("7.0g") == true, carbsRow?.text ?: "missing")
+    val realDraft = OcrParser.parse(realRows)
+    expect("real bottle parse: serving", realDraft.serving, "100 ml")
+    expect("real bottle parse: 119kJ -> kcal", realDraft.kcal, "28.44")
+    expect("real bottle parse: protein 0g", realDraft.protein, "0")
+    expect("real bottle parse: carbs 7.0g", realDraft.carbs, "7")
+    expect("real bottle parse: fat normalized 0g", realDraft.fat, "0")
+    check("real bottle parse: protein low confidence flagged", realDraft.proteinConfidence < OcrParser.CONFIDENCE_REVIEW)
+    check("real bottle parse: fat low confidence flagged", realDraft.fatConfidence < OcrParser.CONFIDENCE_REVIEW)
+    check("real bottle parse: energy confidently found", realDraft.kcalConfidence >= OcrParser.CONFIDENCE_REVIEW)
+    check("real bottle parse: carbs confidently found", realDraft.carbsConfidence >= OcrParser.CONFIDENCE_REVIEW)
+    check("promotional logo not attached to any nutrient row", realRows.none { it.text.contains("119kJ") && it.text.contains("圆乐") })
+
+    // A small English row assembled from separate anchor/value boxes behaves the same way.
+    val englishRows = RapidOcrRows.assemble(
+        listOf(
+            piece("Nutrition Facts", 96, 20f, 10f, 300f, 50f),
+            piece("Protein", 94, 20f, 100f, 140f, 140f),
+            piece("8g", 92, 220f, 104f, 280f, 138f)
+        )
+    )
+    expect("English anchor+value row parsed", OcrParser.parse(englishRows).protein, "8")
+
     // ---- summary ----
     println()
     println("ocr parser: $passed passed, $failed failed")
