@@ -2,9 +2,43 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.6.0 · Home品牌、同行入口、Na钠
+
+最终产物：**`KiokuIntake-0.6.0.apk`，51,368,883 bytes**，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；versionCode6 / versionName0.6.0，apksigner v2/v3通过；`aapt2 dump permissions`仍只有package（零权限）；无新依赖、无schema之外存储。
+
+### 自动检查
+
+- shared29、domain **55 passed**（原49 + 钠缩放/加减/汇总/自定义范围/schema无关种子断言）、OCR **380 passed**（原368 + 12钠解析/多表cap等）；全部0 failed。
+- `check_i18n.py`: UI **175/175** pairs、food24/24、placeholders匹配、无第二人称/感叹号/emoji、Noto SC覆盖。
+- `check_m3e.py`:25 Kotlin files、每页唯一hero、40 Rounded、无AndroidX/Compose/Gradle、零权限；icons37、AAR/ZXing校验、`git diff --check`通过。
+
+### Home与入口（最终v0.6界面）
+
+- 英文系统模拟器截图`shots/v06_home_with_sodium.png`：顶部DisplaySmall heavy **Kioku Intake**；副标题 **Offline intake · daily records**；下方tonal全圆日期条 `‹ Thu, Dec 24, 2026 ›`；底部导航 Home / Plan / Foods / Settings。
+- 首屏两个按钮在同一行等宽：左FILLED相机 **Take photo** bounds约[42,965][529,1091]，右TONAL图片 **From gallery** [550,965][1038,1091]，中间间距21px；图标分别camera与gallery。中文文案「拍照」/「从相册导入」；结果页/失败页相册按钮也改为From gallery，重拍保持Retake photo。
+- 实拍R005通过点击Home右按钮「From gallery」进入系统DocumentsUI选择并识别：最终扫描页显示`6 fields found,1 need review`（七字段中六有值）、`Sodium (mg) 160`与OCR原文「钠 160mg 8%」；截图`shots/v06_r005_fields.png`。拍摄相机链路代码未改，v0.5回归仍适用。
+
+### Na钠 · schema 1→2实际升级
+
+1. 先在模拟器保留旧v0.5.0：从New intake选内置Egg（当时版英文显示Protein6.3/Carbs0.4/Fat4.8，无钠），保存后Today `70 kcal`、remaining1930、1 entry。再 `install -r KiokuIntake-0.6.0.apk`，包versionCode6/name0.6.0。
+2. v0.6启动Home成功，旧摄入保留：今日`70 kcal`、remaining1930、1 entry；首页Nutrients新增`Sodium 0 mg`（旧快照钠未记录，按中性0），`AndroidRuntime:E`/`SQLiteDatabase:E`无错。截图`v06_post_upgrade_home.png`。
+3. Foods页：内置Egg行显示 `Protein 6.3 g · Carbs 0.4 g · Fat 4.8 g · Sodium 71 mg`，迁移回填成功；Fresh自定义食物dialog滚动可见 `Sodium (mg)` 输入框（默认0）。截图`v06_custom_form.png`。
+4. v0.6新建第二份Egg：Editor每份预览/已选卡显示 `Sodium 71 mg`，保存后Home `140 kcal`、remaining1860、2 entries、**Sodium 71 mg**（旧快照0 + 新条目71）；截图`v06_home_with_sodium.png`。证明新保存的食物、摄入快照和汇总/展示都含钠，旧数据未被清除。
+5. 迁移SQL只增`foods.sodium`与`entries.unit_sodium`（NOT NULL DEFAULT0），按built_in_key更新内置钠，不DROP/RECREATE。旧自定义食物/历史摄入没有钠历史故为0mg；不伪称其历史钠值。
+
+### 实体设备部署 · PLZ110
+
+- `adb -s 192.168.1.1:9999 install -r KiokuIntake-0.6.0.apk`：`Performing Incremental Install` → `Success`（4s）；安装前后包versionCode5/0.5.0→**6/0.6.0**，lastUpdateTime 2026-12-24 23:49:38，使用`adb install -r`保留应用数据，未卸载/清数据。
+- 设备型号PLZ110、Android16；`am start -n com.kiokunominamo.intake/.MainActivity`后topResumedActivity为该MainActivity，UI dump与截图`shots/v06_plz110_home.png`确认无崩溃：品牌标题Kioku Intake + 英文副标题、tonal日期、同行Take photo/From gallery按钮、Sodium行、底部Home；设备当前数据0 entries/0mg符合用户原数据状态。未在PLZ110上执行拍照/OCR/新建（避免改动用户真实记录；这些在模拟器/纯测试验证）。
+
+### v0.6边界
+
+- 钠仅显示每份mg与当日累计mg，没有每日钠目标/进度条或个体化建议；不替代医疗/营养师意见。24个内置钠为约略参考。
+- OCR钠覆盖用单测+一张实拍R005验证，未重新逐格核对GB28050全部106张的钠准确率；其余OCR/条码仍为v0.4算法验证基线。
+
 ## v0.5.0 · App内相机拍摄
 
-最终产物：**`KiokuIntake-0.5.0.apk`，51,364,787 bytes**，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；versionCode5 / versionName0.5.0，apksigner v2/v3通过；`aapt2 dump permissions`仍只有package（**零权限，无CAMERA/存储权限**）。Manifest保留私有`:ocr`worker并新增私有`CaptureFileProvider` authority `com.kiokunominamo.intake.capturefiles`，exported=false、grantUriPermissions=true，无新依赖。
+历史产物：**`KiokuIntake-0.5.0.apk`，51,364,787 bytes**，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；versionCode5 / versionName0.5.0，apksigner v2/v3通过；`aapt2 dump permissions`仍只有package（**零权限，无CAMERA/存储权限**）。Manifest保留私有`:ocr`worker并新增私有`CaptureFileProvider` authority `com.kiokunominamo.intake.capturefiles`，exported=false、grantUriPermissions=true，无新依赖。
 
 ### 自动检查
 

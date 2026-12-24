@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.6.0 · 2026-12-24
+
+### Home / Kioku Ledger风格
+
+- 底部导航与其他用户可见命名从Today改为**Home / 首页**（内部Screen.TODAY枚举保持不变）。
+- 首屏顶部原来的Today页名改为应用品牌大标题**Kioku Intake** + 副标题「离线摄入 · 逐日记录 / Offline intake · daily records」，沿用Ledger的DisplaySmall heavy + TitleMedium onSurfaceVariant结构。
+- 日期切换改成Ledger风格的tonal `surfaceContainerHigh`全圆条，标题为实际选中日期；非今天时条下方出现「回到今天 / Back to today」。为Home标题腾出的日期不再丢失。
+
+### 拍摄与相册语义
+
+- Today页两个入口移到**同一行**等宽：FILLED相机按钮「拍照 / Take photo」，TONAL图片按钮「从相册导入 / From gallery」。
+- 结果页/失败页的相册按钮也明确改为「从相册导入 / From gallery」；相机重拍仍为「重新拍摄 / Retake photo」。两个动作来源一目了然。
+
+### Food / 摄入新增 Na 钠（mg）
+
+- `Nutrition`新增`sodiumMg:Double=0`；`scaled/plus/minus/isZero/summarize/totalsByMeal`全部纳入钠。
+- 24条内置食物增加估算钠/份（mg），如鸡蛋71、全脂牛奶108、全麦面包140、拿铁110；仅为近似参考，不构成医学建议。
+- SQLite schema **1→2**：`foods.sodium`、`entries.unit_sodium`以NOT NULL DEFAULT 0增量加列；按built_in_key回填内置钠，不删任何旧食物/历史摄入。旧自定义食物和历史快照没有钠记录，中性保留0mg。
+- 自定义食物表单新增「钠（mg）/Sodium (mg)」字段，校验0–50000mg、最多两位小数及新错误码/文案；Foods列表、Editor每份摘要、OCR草稿与首页Nutrients卡均显示钠；首页只显示当日累计mg（无钠目标、无个性化建议）。
+- OCR新增`OcrDraft.sodiumMg/sodiumConfidence`，只接受`钠/鈉/Sodium`后带mg/毫克/㎎的数值（也支持`钠(mg) 160`表头单位）；多表Review同样压钠置信度。OCR found/review总数现在为七字段。实拍R005豆粉标签真实OCR行「钠160mg 8%」→App Sodium(mg)=160。
+
+### 验证与产物
+
+- 最终`KiokuIntake-0.6.0.apk`：51,368,883 bytes，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；versionCode6，v2/v3签名，零权限。
+- 测试：domain **55**（新增钠缩放/累加/校验/种子）+ OCR **380**（新增mg/毫克/㎎/header unit/非法单位/多表cap）+ shared29；i18n175/175、M3E25 files/40 Rounded、icons37、资产校验通过。
+- 模拟器v0.5→v0.6升级实测：旧70kcal Egg摄入保留，迁移后内置Egg钠71mg可见；给v0.6新增一份Egg后Today140kcal/1860 remaining/2 entries/**Sodium71mg**。自定义食物dialog可见Sodium(mg)。实拍R005通过「从相册导入」显示6 found/1 review/mean75及Sodium(mg)160。
+- 已用`adb -s 192.168.1.1:9999 install -r`部署到实体 **PLZ110（Android16）**：安装Success，versionCode6/name0.6.0，启动后Home新品牌头、同行Take photo/From gallery、Sodium行与底部Home已实机确认（截图`shots/v06_plz110_home.png`）。
+
 ## v0.5.0 · 2026-12-24
 
 - **App内直接拍摄标签**：Today新增 FILLED「拍摄标签 / Take label photo」入口；原「识别营养标签」保留为 TONAL 相册选择。Ready/Failed页新增「重新拍摄 / Retake photo」，与从相册重选、取消并列。

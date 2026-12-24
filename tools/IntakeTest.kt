@@ -27,7 +27,8 @@ private fun close(a: Double, b: Double, eps: Double = EPS): Boolean = abs(a - b)
 
 private fun close(a: Nutrition, b: Nutrition, eps: Double = EPS): Boolean =
     close(a.kcal, b.kcal, eps) && close(a.proteinG, b.proteinG, eps) &&
-        close(a.carbsG, b.carbsG, eps) && close(a.fatG, b.fatG, eps)
+        close(a.carbsG, b.carbsG, eps) && close(a.fatG, b.fatG, eps) &&
+        close(a.sodiumMg, b.sodiumMg, eps)
 
 private val unitA = Nutrition(kcal = 100.0, proteinG = 10.0, carbsG = 20.0, fatG = 5.0)
 private val unitB = Nutrition(kcal = 50.0, proteinG = 4.0, carbsG = 8.0, fatG = 1.0)
@@ -62,8 +63,9 @@ private fun foodError(
     kcal: String = "300",
     protein: String = "10",
     carbs: String = "50",
-    fat: String = "8"
-): IntakeError? = IntakeRules.validateCustomFood(name, serving, kcal, protein, carbs, fat).errorOrNull
+    fat: String = "8",
+    sodium: String = "0"
+): IntakeError? = IntakeRules.validateCustomFood(name, serving, kcal, protein, carbs, fat, sodium).errorOrNull
 
 fun main() {
     println("intake domain tests")
@@ -97,6 +99,23 @@ fun main() {
     check(
         "Nutrition.minus subtracts component-wise",
         close(unitA - unitB, Nutrition(50.0, 6.0, 12.0, 4.0))
+    )
+    val sodiumUnit = Nutrition(kcal = 100.0, proteinG = 10.0, carbsG = 20.0, fatG = 5.0, sodiumMg = 120.0)
+    check(
+        "Nutrition sodium scales/adds/subtracts component-wise",
+        close(sodiumUnit.scaled(1.5), Nutrition(150.0, 15.0, 30.0, 7.5, 180.0)) &&
+            close(sodiumUnit + sodiumUnit, Nutrition(200.0, 20.0, 40.0, 10.0, 240.0)) &&
+            close(sodiumUnit - sodiumUnit, Nutrition.ZERO)
+    )
+    check("sodium-only nutrition is not zero", !Nutrition(0.0, 0.0, 0.0, 0.0, 120.0).isZero())
+    val sodiumEntries = listOf(
+        entry(meal = Meal.LUNCH, quantity = 1.5, unit = sodiumUnit),
+        entry(meal = Meal.SNACK, quantity = 0.5, unit = sodiumUnit)
+    )
+    check(
+        "summarize and totalsByMeal include sodium mg",
+        close(IntakeMath.summarize(sodiumEntries), Nutrition(200.0, 20.0, 40.0, 10.0, 240.0)) &&
+            close(IntakeMath.totalsByMeal(sodiumEntries).getValue(Meal.LUNCH), Nutrition(150.0, 15.0, 30.0, 7.5, 180.0))
     )
 
     val bowl = entry(meal = Meal.LUNCH, quantity = 1.5, unit = unitA)
@@ -312,6 +331,21 @@ fun main() {
         fullWidthFood.valueOrNull?.unit == Nutrition(5000.0, 1000.0, 0.25, 0.0),
         fullWidthFood.toString()
     )
+    val sodiumFood = IntakeRules.validateCustomFood(
+        "海苔", "1 包（5 g）", "25", "1.2", "3.1", "0.8", "86.5"
+    )
+    check(
+        "validateCustomFood stores sodium mg separately",
+        sodiumFood.valueOrNull?.unit?.sodiumMg == 86.5
+    )
+    check(
+        "validateCustomFood validates sodium mg bounds and format",
+        foodError(sodium = "abc") == IntakeError.FOOD_SODIUM_FORMAT &&
+            foodError(sodium = "1.234") == IntakeError.FOOD_SODIUM_FORMAT &&
+            foodError(sodium = "-0.1") == IntakeError.FOOD_SODIUM_OUT_OF_RANGE &&
+            foodError(sodium = "50000.01") == IntakeError.FOOD_SODIUM_OUT_OF_RANGE &&
+            foodError(sodium = "0") == null && foodError(sodium = "50000") == null
+    )
     check(
         "validateCustomFood trims and bounds the name at 1..60 chars",
         foodError(name = "") == IntakeError.FOOD_NAME_BLANK &&
@@ -384,9 +418,12 @@ fun main() {
         SeedFoods.all.all { food ->
             val u = food.unit
             u.kcal > 0.0 && u.kcal <= 900.0 && u.kcal.isFinite() &&
-                u.proteinG in 0.0..100.0 && u.carbsG in 0.0..100.0 && u.fatG in 0.0..100.0
+                u.proteinG in 0.0..100.0 && u.carbsG in 0.0..100.0 && u.fatG in 0.0..100.0 &&
+                u.sodiumMg in 0.0..1000.0 && u.sodiumMg.isFinite()
         }
     )
+    check("SeedFoods include sodium estimates", SeedFoods.all.any { it.unit.sodiumMg > 0.0 } &&
+        SeedFoods.byKey["egg"]?.unit?.sodiumMg == 71.0)
     check(
         "SeedFoods energy is roughly 4/4/9 from their macros",
         SeedFoods.all.all { food ->

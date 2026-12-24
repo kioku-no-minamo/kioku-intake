@@ -25,35 +25,41 @@ data class Nutrition(
     val kcal: Double,
     val proteinG: Double,
     val carbsG: Double,
-    val fatG: Double
+    val fatG: Double,
+    /** Sodium in milligrams. Zero also covers legacy records created before sodium was tracked. */
+    val sodiumMg: Double = 0.0
 ) {
     /** The per-serving values multiplied by [quantity]. */
     fun scaled(quantity: Double): Nutrition = Nutrition(
         kcal = kcal * quantity,
         proteinG = proteinG * quantity,
         carbsG = carbsG * quantity,
-        fatG = fatG * quantity
+        fatG = fatG * quantity,
+        sodiumMg = sodiumMg * quantity
     )
 
     operator fun plus(other: Nutrition): Nutrition = Nutrition(
         kcal = kcal + other.kcal,
         proteinG = proteinG + other.proteinG,
         carbsG = carbsG + other.carbsG,
-        fatG = fatG + other.fatG
+        fatG = fatG + other.fatG,
+        sodiumMg = sodiumMg + other.sodiumMg
     )
 
     operator fun minus(other: Nutrition): Nutrition = Nutrition(
         kcal = kcal - other.kcal,
         proteinG = proteinG - other.proteinG,
         carbsG = carbsG - other.carbsG,
-        fatG = fatG - other.fatG
+        fatG = fatG - other.fatG,
+        sodiumMg = sodiumMg - other.sodiumMg
     )
 
-    /** True when all four fields are exactly zero. */
-    fun isZero(): Boolean = kcal == 0.0 && proteinG == 0.0 && carbsG == 0.0 && fatG == 0.0
+    /** True when all five fields are exactly zero. */
+    fun isZero(): Boolean =
+        kcal == 0.0 && proteinG == 0.0 && carbsG == 0.0 && fatG == 0.0 && sodiumMg == 0.0
 
     companion object {
-        val ZERO = Nutrition(kcal = 0.0, proteinG = 0.0, carbsG = 0.0, fatG = 0.0)
+        val ZERO = Nutrition(kcal = 0.0, proteinG = 0.0, carbsG = 0.0, fatG = 0.0, sodiumMg = 0.0)
     }
 }
 
@@ -139,7 +145,9 @@ enum class IntakeError {
     FOOD_CARBS_FORMAT,
     FOOD_CARBS_OUT_OF_RANGE,
     FOOD_FAT_FORMAT,
-    FOOD_FAT_OUT_OF_RANGE
+    FOOD_FAT_OUT_OF_RANGE,
+    FOOD_SODIUM_FORMAT,
+    FOOD_SODIUM_OUT_OF_RANGE
 }
 
 /** Outcome of validating user-entered text: a typed value or a stable error code. */
@@ -178,6 +186,8 @@ object IntakeRules {
     const val FOOD_KCAL_MAX = 5000.0
     const val FOOD_MACRO_MIN = 0.0
     const val FOOD_MACRO_MAX = 1000.0
+    const val FOOD_SODIUM_MIN = 0.0
+    const val FOOD_SODIUM_MAX = 50_000.0
 
     /** Daily plan macros take at most one decimal place, per docs/PRODUCT.md. */
     const val PLAN_MACRO_DECIMALS = 1
@@ -255,7 +265,8 @@ object IntakeRules {
         kcalText: String,
         proteinText: String,
         carbsText: String,
-        fatText: String
+        fatText: String,
+        sodiumText: String = "0"
     ): IntakeResult<Food> {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return IntakeResult.Invalid(IntakeError.FOOD_NAME_BLANK)
@@ -301,6 +312,15 @@ object IntakeRules {
             is IntakeResult.Valid -> parsed.value
             is IntakeResult.Invalid -> return parsed
         }
+        val sodium = when (
+            val parsed = parseRangedDecimal(
+                sodiumText, FOOD_SODIUM_MIN, FOOD_SODIUM_MAX,
+                IntakeError.FOOD_SODIUM_FORMAT, IntakeError.FOOD_SODIUM_OUT_OF_RANGE
+            )
+        ) {
+            is IntakeResult.Valid -> parsed.value
+            is IntakeResult.Invalid -> return parsed
+        }
 
         return IntakeResult.Valid(
             Food(
@@ -308,7 +328,10 @@ object IntakeRules {
                 builtInKey = null,
                 name = cleanName,
                 serving = cleanServing,
-                unit = Nutrition(kcal = kcal, proteinG = protein, carbsG = carbs, fatG = fat)
+                unit = Nutrition(
+                    kcal = kcal, proteinG = protein, carbsG = carbs, fatG = fat,
+                    sodiumMg = sodium
+                )
             )
         )
     }
@@ -377,14 +400,16 @@ object IntakeMath {
         var proteinG = 0.0
         var carbsG = 0.0
         var fatG = 0.0
+        var sodiumMg = 0.0
         for (entry in entries) {
             val total = entry.total
             kcal += total.kcal
             proteinG += total.proteinG
             carbsG += total.carbsG
             fatG += total.fatG
+            sodiumMg += total.sodiumMg
         }
-        return Nutrition(kcal, proteinG, carbsG, fatG)
+        return Nutrition(kcal, proteinG, carbsG, fatG, sodiumMg)
     }
 
     /**

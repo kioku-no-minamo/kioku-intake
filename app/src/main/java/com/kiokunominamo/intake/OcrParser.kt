@@ -35,14 +35,17 @@ data class OcrDraft(
     val basis: OcrBasis = OcrBasis.UNKNOWN,
     val notices: Set<OcrNotice> = emptySet(),
     /** True only when the text followed an explicit product/food-name field label. */
-    val nameExplicit: Boolean = false
+    val nameExplicit: Boolean = false,
+    /** Sodium in milligrams per label basis, normalized decimal text; blank when absent. */
+    val sodiumMg: String = "",
+    val sodiumConfidence: Int = 0
 ) {
-    /** Number of nonblank fields among the six editable fields (name, serving, kcal, protein, carbs, fat). */
+    /** Number of nonblank fields among the seven editable fields (name, serving, kcal, protein, carbs, fat, sodium). */
     fun presentCount(): Int =
-        listOf(name, serving, kcal, protein, carbs, fat).count { it.isNotBlank() }
+        listOf(name, serving, kcal, protein, carbs, fat, sodiumMg).count { it.isNotBlank() }
 
     /**
-     * Number of the six fields that are blank OR whose source-line confidence is below
+     * Number of the seven fields that are blank OR whose source-line confidence is below
      * [threshold]. A blank field always needs review, regardless of its zero confidence.
      */
     fun needsReviewCount(threshold: Int = OcrParser.CONFIDENCE_REVIEW): Int {
@@ -52,7 +55,8 @@ data class OcrDraft(
             kcal to kcalConfidence,
             protein to proteinConfidence,
             carbs to carbsConfidence,
-            fat to fatConfidence
+            fat to fatConfidence,
+            sodiumMg to sodiumConfidence
         )
         return fields.count { (value, confidence) -> value.isBlank() || confidence < threshold }
     }
@@ -107,7 +111,7 @@ object OcrParser {
         "kilocalories?|kcal|calories?|kilojoules?|kj|千焦耳|千焦|千卡|大卡|卡路里|grams?|gms|gm|" +
             "milligrams?|micrograms?|kilograms?|milliliters?|millilitres?|centiliters?|deciliters?|" +
             "liters?|litres?|ounces?|pounds?|mcg|mg|μg|µg|ug|ng|kg|ml|cl|dl|lbs|lb|oz|g|公克|克|" +
-            "毫克|微克|千克|公斤|毫升|升|盎司|磅|l"
+            "毫克|微克|千克|公斤|毫升|升|盎司|磅|㎎|mgs|l"
     private const val NUM_BODY =
         "(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?|\\.\\d+)"
     private const val GAP_PUNCT = "[:：=＝+\\-—–~～•·*＊,，、.。;；/]"
@@ -131,6 +135,8 @@ object OcrParser {
         Regex("(?<![a-z])(?:total\\s*)?fats?(?![a-z])|脂肪")
     private val CARBS_KEYWORD_REGEX =
         Regex("(?<![a-z])(?:total\\s*)?(?:carbohydrates?|carbs?)(?![a-z])|碳水化合物|碳水")
+    private val SODIUM_KEYWORD_REGEX =
+        Regex("(?<![a-z])sodium(?![a-z])|钠|鈉")
 
     /**
      * Anything that starts a new nutrient/sub-row. Used only to bound the amount searched after
@@ -216,7 +222,7 @@ object OcrParser {
         "双", "磅"
     ).sortedByDescending { it.length }
 
-    private enum class UnitKind { KCAL, KJ, GRAM, OTHER }
+    private enum class UnitKind { KCAL, KJ, GRAM, MG, OTHER }
 
     private enum class MacroField { PROTEIN, CARBS, FAT }
 
@@ -334,6 +340,8 @@ object OcrParser {
         var carbsConfidence = 0
         var fat = ""
         var fatConfidence = 0
+        var sodiumMg = ""
+        var sodiumConfidence = 0
 
         for (line in parsed) {
             if (kcal.isEmpty()) {
@@ -364,6 +372,13 @@ object OcrParser {
                     fatConfidence = line.confidence
                 }
             }
+            if (sodiumMg.isEmpty()) {
+                val value = extractSodium(line.work)
+                if (value != null) {
+                    sodiumMg = value
+                    sodiumConfidence = line.confidence
+                }
+            }
         }
 
         return OcrDraft(
@@ -380,7 +395,9 @@ object OcrParser {
             carbsConfidence = carbsConfidence,
             fatConfidence = fatConfidence,
             basis = basis,
-            nameExplicit = nameExplicit
+            nameExplicit = nameExplicit,
+            sodiumMg = sodiumMg,
+            sodiumConfidence = sodiumConfidence
         )
     }
 
@@ -619,6 +636,7 @@ object OcrParser {
         unit == "kj" || unit.startsWith("kilojoule") || unit == "千焦" || unit == "千焦耳" -> UnitKind.KJ
         unit == "g" || unit == "gm" || unit == "gms" || unit == "gram" || unit == "grams" ||
             unit == "克" || unit == "公克" -> UnitKind.GRAM
+        unit == "mg" || unit == "mgs" || unit == "毫克" || unit == "㎎" -> UnitKind.MG
         unit.isEmpty() -> null
         else -> UnitKind.OTHER
     }
@@ -756,6 +774,29 @@ object OcrParser {
             val calorieWord = match.value == "calorie" || match.value == "calories"
             val result = energyFromSegment(work, first.range.first, segmentEnd, gap.headerUnit, calorieWord)
             if (result != null) return result
+        }
+        return null
+    }
+
+    /** Sodium is printed in mg (never grams), so it is parsed separately from the macros. */
+    private fun extractSodium(work: String): String? {
+        for (match in SODIUM_KEYWORD_REGEX.findAll(work)) {
+            val end = match.range.last + 1
+            val segmentEnd = nextBoundary(work, end)
+            for (number in NUMBER_REGEX.findAll(work, end)) {
+                if (number.range.first >= segmentEnd) break
+                val raw = number.value
+                if (raw.startsWith("-") || raw.length > MAX_NUMBER_LENGTH) continue
+                val gap = parseGap(work.substring(end, number.range.first)) ?: continue
+                val numberEnd = number.range.last + 1
+                val unit = unitAfter(work, numberEnd, segmentEnd)
+                if (unit == UnitKind.MG ||
+                    (unit == null && gap.headerUnit == UnitKind.MG &&
+                        nextNonSpace(work, numberEnd, segmentEnd) != '%')
+                ) {
+                    return normalizeUnsignedDecimal(raw)
+                }
+            }
         }
         return null
     }

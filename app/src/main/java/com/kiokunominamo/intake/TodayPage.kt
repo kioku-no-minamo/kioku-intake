@@ -1,6 +1,7 @@
 package com.kiokunominamo.intake
 
 import android.graphics.Color
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -81,7 +82,7 @@ internal fun MainActivity.buildTodayPage(): View {
     val (scroll, col) = pageScroll()
     val isToday = selectedEpochDay == todayEpochDay
     col.addView(
-        pageTitle(if (isToday) L.t("title_today") else L.t("title_day"), displayDate(selectedEpochDay)),
+        pageTitle(L.t("app_name"), L.t("tagline")),
         margin(bottom = Space.l)
     )
 
@@ -90,47 +91,48 @@ internal fun MainActivity.buildTodayPage(): View {
     val total = IntakeMath.summarize(entries)
     val byMeal = IntakeMath.totalsByMeal(entries)
 
-    val dateRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+    // Tonal, full-round day switcher, matching Kioku Ledger's home month switcher.
+    val dateRow = FrameLayout(this).apply {
+        background = roundBg(c.surfaceContainerHigh, Shape.FULL)
+        setPadding(dp(Space.xs), dp(Space.xs), dp(Space.xs), dp(Space.xs))
+        minimumHeight = dp(Size.textField)
+    }
+    val slot = dp(Size.touchMin)
+    val labelInset = dp(Size.touchMin + Space.xs)
+    val dateLabel = txt(displayDate(selectedEpochDay), TypeRole.TitleMedium.size, c.onSurface, heavy = true).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(labelInset, 0, labelInset, 0)
     }
     dateRow.addView(
         iconButton(R.drawable.ic_chevron_left, L.t("a11y_prev_day"), c.onSurfaceVariant) {
             selectedEpochDay -= 1
             render(true)
         },
-        LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
+        FrameLayout.LayoutParams(slot, slot, Gravity.START or Gravity.CENTER_VERTICAL)
     )
-    val center = if (isToday) {
-        txt(L.t("title_today"), TypeRole.BodyMedium.size, c.onSurfaceVariant, medium = true).apply {
-            gravity = Gravity.CENTER
-        }
-    } else {
-        txt(L.t("back_today"), TypeRole.LabelLarge.size, c.primary, heavy = true).apply {
-            gravity = Gravity.CENTER
-            val hp = dp(Space.m)
-            val vp = dp(Space.s)
-            setPadding(hp, vp, hp, vp)
-            background = rippleBg(Color.TRANSPARENT, Shape.FULL, withAlpha(c.primary, StateLayer.PRESSED))
-            isClickable = true
-            isFocusable = true
-            contentDescription = L.t("back_today")
-            setOnClickListener {
-                selectedEpochDay = todayEpochDay
-                render(true)
-            }
-            pressScale(0.97f)
-        }
-    }
-    dateRow.addView(center, LinearLayout.LayoutParams(0, WRAP, 1f).apply { gravity = Gravity.CENTER })
+    dateRow.addView(dateLabel, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
     dateRow.addView(
         iconButton(R.drawable.ic_chevron_right, L.t("a11y_next_day"), c.onSurfaceVariant) {
             selectedEpochDay += 1
             render(true)
         },
-        LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
+        FrameLayout.LayoutParams(slot, slot, Gravity.END or Gravity.CENTER_VERTICAL)
     )
     col.addView(dateRow, margin(bottom = Space.m))
+    if (!isToday) {
+        col.addView(
+            m3Button(L.t("back_today"), ButtonStyle.TEXT, c) {
+                selectedEpochDay = todayEpochDay
+                render(true)
+            },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(Space.m)
+            }
+        )
+    }
 
     // -------- The single primaryContainer hero: today's energy conclusion --------
     val hero = FrameLayout(this).apply {
@@ -223,22 +225,25 @@ internal fun MainActivity.buildTodayPage(): View {
         }
     )
     col.addView(hero, margin(bottom = Space.m))
-    val scanActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val scanActions = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
     scanActions.addView(
         m3Button(L.t("ocr_take_photo"), ButtonStyle.FILLED, c, R.drawable.ic_camera) {
             startCameraCapture()
         },
-        LinearLayout.LayoutParams(WRAP, WRAP)
+        LinearLayout.LayoutParams(0, WRAP, 1f)
     )
     scanActions.addView(
         m3Button(L.t("ocr_action"), ButtonStyle.TONAL, c, R.drawable.ic_scan) {
             startOcrPicker()
         },
-        LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.s) }
+        LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
     )
     col.addView(
         scanActions,
-        LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
     )
 
     // -------- secondaryContainer nutrient summary, XLPlus 32 --------
@@ -282,6 +287,26 @@ internal fun MainActivity.buildTodayPage(): View {
             LinearLayout.LayoutParams(MATCH, dp(8f)).apply { topMargin = dp(Space.s) }
         )
     }
+    val sodiumLine = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    sodiumLine.addView(
+        txt(L.t("sodium"), TypeRole.LabelLarge.size, c.onSecondaryContainer, heavy = true),
+        LinearLayout.LayoutParams(0, WRAP, 1f)
+    )
+    sodiumLine.addView(
+        txt(
+            fmtGrams(total.sodiumMg) + " mg",
+            TypeRole.LabelLarge.size,
+            c.onSecondaryContainer,
+            heavy = true
+        )
+    )
+    nutrientCard.addView(
+        sodiumLine,
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
+    )
     col.addView(nutrientCard, margin(bottom = Space.sectionGap))
 
     // -------- Meals section --------

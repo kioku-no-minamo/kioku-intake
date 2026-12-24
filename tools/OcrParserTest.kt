@@ -61,7 +61,7 @@ private fun allBlank(label: String, draft: OcrDraft) {
     )
     check("$label: basis is UNKNOWN", draft.basis == OcrBasis.UNKNOWN)
     expectInt("$label: presentCount is 0", draft.presentCount(), 0)
-    expectInt("$label: needsReviewCount is 6", draft.needsReviewCount(), 6)
+    expectInt("$label: needsReviewCount is 7", draft.needsReviewCount(), 7)
 }
 
 fun main() {
@@ -93,7 +93,9 @@ fun main() {
     expectInt("zh kJ label: proteinConfidence", zh.proteinConfidence, 100)
     expectInt("zh kJ label: carbsConfidence", zh.carbsConfidence, 100)
     expectInt("zh kJ label: fatConfidence", zh.fatConfidence, 100)
-    expectInt("zh kJ label: presentCount", zh.presentCount(), 6)
+    expect("zh kJ label: sodium mg", zh.sodiumMg, "200")
+    expectInt("zh kJ label: sodium confidence", zh.sodiumConfidence, 100)
+    expectInt("zh kJ label: presentCount", zh.presentCount(), 7)
     expectInt("zh kJ label: needsReviewCount", zh.needsReviewCount(), 0)
 
     // ---- 2. Chinese label: direct kcal, per-serving, split serving phrase ----
@@ -116,7 +118,7 @@ fun main() {
     expect("zh per-serving: fat", zhDirect.fat, "24")
     expect("zh per-serving: carbs", zhDirect.carbs, "66")
     expectInt("zh per-serving: presentCount", zhDirect.presentCount(), 6)
-    expectInt("zh per-serving: needsReviewCount", zhDirect.needsReviewCount(), 0)
+    expectInt("zh per-serving: missing sodium counted for review", zhDirect.needsReviewCount(), 1)
 
     val zhSplit = OcrParser.parse(
         "黑芝麻糊\n热量 180大卡\n每份\n30克\n蛋白质 5克\n脂肪 3克\n碳水 40克"
@@ -161,7 +163,7 @@ fun main() {
     expect("fda: Total Fat 8g (not saturated/trans)", fda.fat, "8")
     expect("fda: Total Carbohydrate 37g (not fiber/sugars)", fda.carbs, "37")
     expect("fda: Protein 4g", fda.protein, "4")
-    expectInt("fda: presentCount", fda.presentCount(), 6)
+    expectInt("fda: presentCount", fda.presentCount(), 7)
     expectInt("fda: needsReviewCount", fda.needsReviewCount(), 0)
 
     // ---- 4. Energy sources, units and "Calories from Fat" ----
@@ -213,11 +215,11 @@ fun main() {
     check("low-confidence: missing carbs blank", flagged.carbs.isEmpty())
     expectInt("low-confidence: missing carbs confidence 0", flagged.carbsConfidence, 0)
     expectInt("low-confidence: presentCount", flagged.presentCount(), 5)
-    expectInt("low-confidence: whole default draft flagged (kcal, protein, carbs)", flagged.needsReviewCount(), 3)
-    expectInt("low-confidence: threshold 40 excludes confidence == 40", flagged.needsReviewCount(40), 1)
-    expectInt("low-confidence: threshold 41 flags 40s too", flagged.needsReviewCount(41), 3)
-    expectInt("low-confidence: threshold 0 counts blank only", flagged.needsReviewCount(0), 1)
-    expectInt("low-confidence: threshold 101 counts all six", flagged.needsReviewCount(101), 6)
+    expectInt("low-confidence: whole default draft flagged (kcal, protein, carbs, sodium)", flagged.needsReviewCount(), 4)
+    expectInt("low-confidence: threshold 40 excludes confidence == 40", flagged.needsReviewCount(40), 2)
+    expectInt("low-confidence: threshold 41 flags 40s too", flagged.needsReviewCount(41), 4)
+    expectInt("low-confidence: threshold 0 counts blank only", flagged.needsReviewCount(0), 2)
+    expectInt("low-confidence: threshold 101 counts all seven", flagged.needsReviewCount(101), 7)
     expectInt("public CONFIDENCE_REVIEW is 65", OcrParser.CONFIDENCE_REVIEW, 65)
 
     val boundary = OcrParser.parse(
@@ -231,10 +233,10 @@ fun main() {
             OcrTextLine("碳水化合物 20克", 100)
         )
     )
-    expectInt("threshold: confidence 64 is flagged", boundary.needsReviewCount(), 1)
-    expectInt("threshold: confidence 65 is not flagged", boundary.needsReviewCount(65), 1)
-    expectInt("threshold: 64 is not below 64", boundary.needsReviewCount(64), 0)
-    expectInt("threshold: 66 flags the 65s too", boundary.needsReviewCount(66), 4)
+    expectInt("threshold: confidence 64 is flagged", boundary.needsReviewCount(), 2)
+    expectInt("threshold: confidence 65 is not flagged", boundary.needsReviewCount(65), 2)
+    expectInt("threshold: 64 is not below 64", boundary.needsReviewCount(64), 1)
+    expectInt("threshold: 66 flags the 65s too", boundary.needsReviewCount(66), 5)
     expectInt("threshold: presentCount includes low-confidence prefills", boundary.presentCount(), 6)
 
     val manual = OcrDraft(
@@ -243,11 +245,11 @@ fun main() {
         carbsConfidence = 64, fatConfidence = 100
     )
     expectInt("manual draft: presentCount", manual.presentCount(), 5)
-    expectInt("manual draft: needsReview default counts blank + 64", manual.needsReviewCount(), 2)
-    expectInt("manual draft: confidence 65 not flagged at default", manual.needsReviewCount(65), 2)
-    expectInt("manual draft: confidence 65 flagged at 66", manual.needsReviewCount(66), 3)
-    expectInt("manual draft: blank always flagged even at threshold 0", manual.needsReviewCount(0), 1)
-    expectInt("manual draft: blank counted at negative threshold", manual.needsReviewCount(-5), 1)
+    expectInt("manual draft: needsReview default counts blank + 64", manual.needsReviewCount(), 3)
+    expectInt("manual draft: confidence 65 not flagged at default", manual.needsReviewCount(65), 3)
+    expectInt("manual draft: confidence 65 flagged at 66", manual.needsReviewCount(66), 4)
+    expectInt("manual draft: blank always flagged even at threshold 0", manual.needsReviewCount(0), 2)
+    expectInt("manual draft: blank counted at negative threshold", manual.needsReviewCount(-5), 2)
     check("manual draft: default basis UNKNOWN", manual.basis == OcrBasis.UNKNOWN)
     val copied = manual.copy(kcal = "11")
     check("manual draft: data-class copy keeps confidence/basis", copied.kcal == "11" && copied.kcalConfidence == 65 &&
@@ -297,7 +299,7 @@ fun main() {
     expect("leading-dot decimal .5克 -> 0.5", leadingDot.fat, "0.5")
     check("leading-dot label: kcal missing", leadingDot.kcal.isEmpty())
     expectInt("leading-dot label: presentCount", leadingDot.presentCount(), 3)
-    expectInt("leading-dot label: needsReviewCount", leadingDot.needsReviewCount(), 3)
+    expectInt("leading-dot label: needsReviewCount", leadingDot.needsReviewCount(), 4)
 
     val badComma = OcrParser.parse(
         listOf(
@@ -328,7 +330,7 @@ fun main() {
     check("毫克 carbs are rejected", rejected.carbs.isEmpty())
     check("rejected values: kcal stays blank", rejected.kcal.isEmpty())
     expectInt("rejected values: presentCount is name+serving", rejected.presentCount(), 2)
-    expectInt("rejected values: needsReviewCount is the four missing fields", rejected.needsReviewCount(), 4)
+    expectInt("rejected values: needsReviewCount is the five missing fields", rejected.needsReviewCount(), 5)
     expectInt("rejected values: protein confidence 0", rejected.proteinConfidence, 0)
     expectInt("rejected values: fat confidence 0", rejected.fatConfidence, 0)
     expectInt("rejected values: carbs confidence 0", rejected.carbsConfidence, 0)
@@ -489,7 +491,7 @@ fun main() {
     check("low-confidence basis line: PER_100_G still set", lowBasis.basis == OcrBasis.PER_100_G)
     expect("low-confidence basis line: serving 100 g", lowBasis.serving, "100 g")
     expectInt("low-confidence basis line: servingConfidence is 40", lowBasis.servingConfidence, 40)
-    expectInt("low-confidence basis line: low serving flagged with missing fields", lowBasis.needsReviewCount(), 3)
+    expectInt("low-confidence basis line: low serving flagged with missing fields", lowBasis.needsReviewCount(), 4)
 
     val bothBases = OcrParser.parse(
         "燕麦饼干\n每份 30克\n营养成分表\n项目 每100克 NRV%\n能量 418.4千焦\n蛋白质 10克"
@@ -506,7 +508,7 @@ fun main() {
     check("no basis marker: serving blank", onlyMetaNoBasis.serving.isEmpty())
     expectInt("no basis marker: servingConfidence 0", onlyMetaNoBasis.servingConfidence, 0)
     expectInt("no basis marker: presentCount is name + four values", onlyMetaNoBasis.presentCount(), 5)
-    expectInt("no basis marker: needsReviewCount is serving only", onlyMetaNoBasis.needsReviewCount(), 1)
+    expectInt("no basis marker: needsReviewCount is serving and sodium", onlyMetaNoBasis.needsReviewCount(), 2)
 
     // ---- 9. Whitespace, form feeds, pipes, blank lines, raw text not mutated ----
     val ff = OcrParser.parse(
@@ -591,7 +593,7 @@ fun main() {
     )
     check("name: no plausible title -> blank", noTitle.name.isEmpty())
     expectInt("name: no plausible title -> confidence 0", noTitle.nameConfidence, 0)
-    expectInt("name: missing title counted for review", noTitle.needsReviewCount(), 1)
+    expectInt("name: missing title counted for review", noTitle.needsReviewCount(), 2)
     expectInt("name: other fields still present", noTitle.presentCount(), 5)
 
     val noTitleServing = OcrParser.parse(
@@ -893,6 +895,22 @@ fun main() {
     check("inference is skipped on ambiguous multi-table", OcrValueRecovery.apply(r008Base.copy(notices = setOf(OcrNotice.MULTIPLE_TABLES)), r008Lines).fat.isEmpty())
     check("rotated-label gibberish gets no numeric evidence", OcrResultPolicy.numericEvidence(listOf(OcrTextLine("(6)草668",65),OcrTextLine("（6）草0",69),OcrTextLine("%6L",74))) == 0)
     check("rotated-label gibberish triggers rotation retry", OcrResultPolicy.shouldTryRotation(listOf(OcrTextLine("(6)草668",65),OcrTextLine("（6）草0",69),OcrTextLine("%6L",74))))
+
+    // ---- v0.6: sodium (Na) is a separate mg-valued nutrient ----
+    val sodiumLabel = OcrParser.parse(
+        "每100mL\n能量 119kJ\n钠 24毫克 1%\n蛋白质 0g\n脂肪 0g\n碳水化合物 7.0g"
+    )
+    expect("sodium: Chinese mg parsed", sodiumLabel.sodiumMg, "24")
+    expectInt("sodium: confidence carried", sodiumLabel.sodiumConfidence, 100)
+    expect("sodium: English mg parsed", OcrParser.parse("Sodium 160mg 8%").sodiumMg, "160")
+    expect("sodium: header unit accepted", OcrParser.parse("钠(mg) 120 6%").sodiumMg, "120")
+    expect("sodium: zero normalizes", OcrParser.parse("钠 0毫克 0%").sodiumMg, "0")
+    expect("sodium: ㎎ symbol accepted", OcrParser.parse("钠 15㎎ 1%").sodiumMg, "15")
+    check("sodium: gram unit rejected", OcrParser.parse("钠 2g 1%").sodiumMg.isEmpty())
+    check("sodium: negative rejected", OcrParser.parse("钠 -5mg 1%").sodiumMg.isEmpty())
+    val sodiumAmbiguous = OcrResultPolicy.apply(sodiumLabel.copy(sodiumConfidence = 95), true, 0)
+    check("sodium: ambiguous table caps sodium confidence", sodiumAmbiguous.sodiumConfidence == 64)
+    check("sodium: ambiguous table retains value for review", sodiumAmbiguous.sodiumMg == "24")
 
     // ---- summary ----
     println()

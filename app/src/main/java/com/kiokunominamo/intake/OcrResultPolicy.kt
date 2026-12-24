@@ -31,7 +31,8 @@ object OcrResultPolicy {
                 kcalConfidence = cap(d.kcalConfidence),
                 proteinConfidence = cap(d.proteinConfidence),
                 carbsConfidence = cap(d.carbsConfidence),
-                fatConfidence = cap(d.fatConfidence)
+                fatConfidence = cap(d.fatConfidence),
+                sodiumConfidence = cap(d.sodiumConfidence)
             )
         }
         return d.copy(notices = notices)

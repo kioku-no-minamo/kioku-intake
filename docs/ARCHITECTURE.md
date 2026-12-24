@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.5.0`，versionCode 5。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.6.0`，versionCode 6。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -21,7 +21,7 @@
 | `Motion.kt`、`SpringValue.kt` | 从 Ledger 适配的薄 Android 动效层；曲线/token 全部来自 `shared` |
 | `UiKit.kt` | `txt`（TypeRole）、字体回退链、形状/ripple/corner helpers、`BarView`、`ToggleView`、M3E 按钮 / chip / connected group / section header / full-round field |
 | `MainActivity.kt` | 单 Activity 宿主、屏幕状态、外观刷新、底部导航、FAB、页面弹簧入场、系统栏 insets |
-| `TodayPage.kt` | 今日主结论 hero、营养 progress、四餐分组与记录行、日期切换 |
+| `TodayPage.kt` | Home品牌大标题+副标题、tonal日期切换、能量hero、三项计划进度+钠总量、四餐分组与记录行 |
 | `EditorPage.kt` | 新建/编辑摄入：餐次、可搜索食物列表、已选食物详情、份量步进/输入、实时 hero、保存/删除 |
 | `FoodsPage.kt` | 食物总数 hero、自定义食物列表（编辑/删除）、内置食物只读列表 |
 | `PlanPage.kt` | 每日能量 hero、三大营养素目标、计划编辑与就地校验 |
@@ -35,15 +35,16 @@
 | `OcrResultPolicy.kt` | 纯Kotlin：显式名称才保留、多表全部Review、旋转/修复通知、方向数字证据 |
 | `BarcodeScanner.kt` | ZXing纯Java解码EAN/UPC/Code128、4方向，返回`BarcodeResult` |
 | `CaptureFileProvider.kt` | 私有缓存JPEG的受限ContentProvider；相机单次写授权、路径校验、OpenableColumns |
-| `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`，不依赖 Android |
+| `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`（含钠mg），不依赖 Android |
 | `ScanPage.kt` | OCR三态页面、原图（旋转后正向）预览、通知卡、商品条码卡、可编辑草稿、识别原文 |
 
-## 数据模型与 SQLite（schema 1）
+## 数据模型与 SQLite（schema 2）
 
 `kioku-intake.db`：
 
-- `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat)`：首次创建写入 24 条内置食物；内置 key 非空且只读；自定义 key 为 null。
-- `entries(id, epoch_day, meal, food_id, food_key, food_name, serving, quantity, unit_kcal, unit_protein, unit_carbs, unit_fat, created_at)`：`epoch_day` 为 `LocalDate.toEpochDay()`；`meal` 存稳定 key；每行保存**当时的单位营养与名称快照**。`IntakeEntry.total = unit × quantity`，不落库。
+- `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat, sodium)`：`sodium` 为每份钠 mg（NOT NULL DEFAULT 0）。首次创建写入24条内置食物及其估算钠；自定义食物可编辑。
+- `entries(..., unit_fat, unit_sodium, created_at)`：v0.6新增 `unit_sodium` mg快照。`Nutrition` 新增 `sodiumMg:Double=0`，`scaled/plus/minus/summarize/totalsByMeal/isZero` 都包含钠。`IntakeEntry.total = unit × quantity` 仍不落库。
+- `DB_VERSION=2`；`onUpgrade` 对旧schema1仅 `ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT 0`，不删数据、按 built_in_key 回填24条内置钠；旧自定义食物/旧摄入快照没有钠历史，保持中性的0 mg。迁移已在模拟器 v0.5→v0.6 实测：既有70kcal Egg摄入保留，Today 70→加新Egg后140kcal、钠总量71mg。
 - `plan(id=1, kcal, protein, carbs, fat)`：首次创建写入 `DailyPlan.DEFAULT = 2000/100/250/65`。
 
 写入约束：
@@ -58,8 +59,8 @@
 
 ## 界面与设计约束
 
-- 每屏（Today / Editor / Foods / Plan / Settings）恰好一个 `primaryContainer` hero；`tools/check_m3e.py` 静态计数。
-- 今日：hero 非对称 `[XXL, XXL, L, XXL]`；营养工具卡 `secondaryContainer` + `XLPlus 32`；餐次为 `surfaceContainerLow` + `XL 28`，内嵌 `surfaceContainerHigh` + `L 16` 分段行。
+- 每屏（Home / Editor / Foods / Plan / Settings等等）恰好一个 `primaryContainer` hero；`tools/check_m3e.py` 静态计数。
+- Home：模仿Kioku Ledger大标题——DisplaySmall heavy `Kioku Intake` + TitleMedium onSurfaceVariant副标题；下方surfaceContainerHigh tonal全圆日期切换条；hero非对称`[XXL, XXL, L, XXL]`；同一行两个等权操作按钮（FILLED相机「拍照」/TONAL相册「从相册导入」）；营养卡为`secondaryContainer`+`XLPlus 32`，含三项计划进度与无目标的Sodium mg总量；餐次为`surfaceContainerLow`+`XL 28`，内嵌`surfaceContainerHigh`+`L 16`分段行。底部标签`tab_today`显示Home/首页（内部枚举仍叫TODAY）。
 - 计划：hero 能量目标；`tertiaryContainer` 宏量目标卡；计划编辑用 `surfaceContainerLow` 分组 + full-round fields。
 - 食物库：hero 总数；自定义 / 内置分组；内置行无点击反馈，自定义行可点编辑并带独立删除按钮。
 - 设置：hero 当前外观；主题 chip 选中 FULL + check + secondaryContainer；connected group 用于互斥颜色模式/语言；AMOLED 只经共享 `AppearanceRules/ThemeResolver` 生效。
@@ -68,7 +69,7 @@
 - 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
 - 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
 
-## 离线 OCR、拍摄与条码（v0.5.0）
+## 离线 OCR、钠、拍摄与条码（v0.6.0）
 
 - Today 有 FILLED「拍摄标签」`startCameraCapture()` 与 TONAL「识别营养标签」`startOcrPicker()`。相机：`ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT` 指向 `CaptureFileProvider` 的私有缓存空JPEG URI，读/写URI grant + ClipData只给该文件；无CAMERA/存储权限/新依赖。相册：`ACTION_OPEN_DOCUMENT image/*`。Ready/Failed页提供Retake photo与从相册重选。
 - 拍摄文件在`cacheDir/ocr-captures/capture_*.jpg`：相机拍完全分辨率JPEG并Done后`onActivityResult(4202)`进入同一`startOcr(contentUri)`；取消删除。`onSaveInstanceState`保存当前缓存文件名，`onCreate`清理孤儿，重新拍摄/相册选图/返回/保存/手动新建/onDestroy删除。Provider exported=false、grantUriPermissions=true，仅打开规范路径下的cache文件，防路径穿越；外部相册文档不复制。
@@ -78,7 +79,8 @@
 - `OcrLineRepair`修复有证据的字符/单位（4.69→4.6g、08→0g、手焦→千焦、OkJ→0kJ、碳水花合物等），任何改动行强制≤64。`OcrParser`在宏量段内尝试后续数字候选。`OcrValueRecovery`仅在非多表、脂肪缺失、蛋白行含两个克值、另有带值饱和脂肪行时取第二克值作脂肪并标`INFERRED_FROM_ROW`/≤64；不根据能量或NRV猜值。
 - 名称：解析器优先显式食品名称/产品名称并截断后续元数据；UI只保留 `nameExplicit=true` 且≥65的名称，启发式标题/品牌/配料清空为Review。
 - `OcrDraft.notices`驱动ScanPage提示卡。`ScanStatus.Processing/Ready/Failed`仍单hero（失败`errorContainer`）；字段`confidence<65`或空显示Review。Ready新增`barcode: BarcodeResult?`，独立卡片显示可选择数字+格式/未检测到提示；条码不写DB，不联网查询。
-- `OcrDraft` 只预填可验证的打印值；保存继续走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → 既有 Editor（自动选中 OCR 食物）→ Today。
+- `OcrDraft`新增`sodiumMg/sodiumConfidence`，由`extractSodium`只读mg/毫克/㎎单位；present/review共七字段。`OcrResultPolicy`对多表钠置信度同样cap<65。保存走`validateCustomFood(...,sodiumText)`→`Food/Nutrition.sodiumMg`→DB schema2。
+- `OcrDraft` 只预填可验证的打印值；保存继续走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → 既有 Editor（自动选中 OCR 食物）→ Home。
 - 构建注意：Windows aapt2 `-A`会给资产子目录写反斜杠，故`build.ps1/sh`从App assets与OCR AAR assets手动写zip entry；ZXing core JAR加入kotlinc/d8；原生库写`lib/<abi>/*.so`且manifest `extractNativeLibs=true`。详见 [OCR.md](OCR.md)。
 
 ## 已知边界

@@ -231,13 +231,15 @@ internal fun MainActivity.buildScanPage(): View {
             val proteinField = fullRoundField(c, draft.protein, "0", decimal)
             val carbsField = fullRoundField(c, draft.carbs, "0", decimal)
             val fatField = fullRoundField(c, draft.fat, "0", decimal)
+            val sodiumField = fullRoundField(c, draft.sodiumMg, "0", decimal)
             val confidence = listOf(
                 draft.name to draft.nameConfidence,
                 draft.serving to draft.servingConfidence,
                 draft.kcal to draft.kcalConfidence,
                 draft.protein to draft.proteinConfidence,
                 draft.carbs to draft.carbsConfidence,
-                draft.fat to draft.fatConfidence
+                draft.fat to draft.fatConfidence,
+                draft.sodiumMg to draft.sodiumConfidence
             )
             fun addOcrField(
                 labelKey: String,
@@ -272,8 +274,12 @@ internal fun MainActivity.buildScanPage(): View {
                     LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
                 )
             }
-            val labels = listOf("food_name", "serving_label", "energy_kcal", "protein_g", "carbs_g", "fat_g")
-            val fields = listOf(nameField, servingField, kcalField, proteinField, carbsField, fatField)
+            val labels = listOf(
+                "food_name", "serving_label", "energy_kcal", "protein_g", "carbs_g", "fat_g", "sodium_mg"
+            )
+            val fields = listOf(
+                nameField, servingField, kcalField, proteinField, carbsField, fatField, sodiumField
+            )
             for (i in fields.indices) {
                 addOcrField(labels[i], fields[i], confidence[i].first, confidence[i].second, first = i == 0)
             }
@@ -294,7 +300,8 @@ internal fun MainActivity.buildScanPage(): View {
                         kcalField.text.toString(),
                         proteinField.text.toString(),
                         carbsField.text.toString(),
-                        fatField.text.toString()
+                        fatField.text.toString(),
+                        sodiumField.text.toString()
                     )
                 ) {
                     is IntakeResult.Valid -> {

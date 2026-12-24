@@ -29,7 +29,8 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 "kcal REAL NOT NULL," +
                 "protein REAL NOT NULL," +
                 "carbs REAL NOT NULL," +
-                "fat REAL NOT NULL)"
+                "fat REAL NOT NULL," +
+                "sodium REAL NOT NULL DEFAULT 0)"
         )
         db.execSQL(
             "CREATE TABLE entries (" +
@@ -45,6 +46,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 "unit_protein REAL NOT NULL," +
                 "unit_carbs REAL NOT NULL," +
                 "unit_fat REAL NOT NULL," +
+                "unit_sodium REAL NOT NULL DEFAULT 0," +
                 "created_at INTEGER NOT NULL)"
         )
         db.execSQL("CREATE INDEX idx_entries_day ON entries(epoch_day)")
@@ -71,7 +73,16 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v0.1 has schema 1 only; future migrations are added here without dropping user data.
+        if (oldVersion < 2) {
+            // Sodium was not captured before v0.6. Preserve every food/entry and backfill the
+            // read-only built-in references; legacy custom foods/entries keep the neutral 0 mg.
+            db.execSQL("ALTER TABLE foods ADD COLUMN sodium REAL NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE entries ADD COLUMN unit_sodium REAL NOT NULL DEFAULT 0")
+            for (food in SeedFoods.all) {
+                val values = ContentValues().apply { put("sodium", food.unit.sodiumMg) }
+                db.update("foods", values, "built_in_key = ?", arrayOf(food.builtInKey))
+            }
+        }
     }
 
     private fun insertFoodRow(db: SQLiteDatabase, food: Food): Long =
@@ -84,6 +95,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         put("protein", food.unit.proteinG)
         put("carbs", food.unit.carbsG)
         put("fat", food.unit.fatG)
+        put("sodium", food.unit.sodiumMg)
     }
 
     private fun foodFromCursor(c: Cursor): Food = Food(
@@ -95,7 +107,8 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             kcal = c.getDouble(c.getColumnIndexOrThrow("kcal")),
             proteinG = c.getDouble(c.getColumnIndexOrThrow("protein")),
             carbsG = c.getDouble(c.getColumnIndexOrThrow("carbs")),
-            fatG = c.getDouble(c.getColumnIndexOrThrow("fat"))
+            fatG = c.getDouble(c.getColumnIndexOrThrow("fat")),
+            sodiumMg = c.getDouble(c.getColumnIndexOrThrow("sodium"))
         )
     )
 
@@ -148,6 +161,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         put("unit_protein", e.unit.proteinG)
         put("unit_carbs", e.unit.carbsG)
         put("unit_fat", e.unit.fatG)
+        put("unit_sodium", e.unit.sodiumMg)
         put("created_at", e.createdAt)
     }
 
@@ -167,7 +181,8 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 kcal = c.getDouble(c.getColumnIndexOrThrow("unit_kcal")),
                 proteinG = c.getDouble(c.getColumnIndexOrThrow("unit_protein")),
                 carbsG = c.getDouble(c.getColumnIndexOrThrow("unit_carbs")),
-                fatG = c.getDouble(c.getColumnIndexOrThrow("unit_fat"))
+                fatG = c.getDouble(c.getColumnIndexOrThrow("unit_fat")),
+                sodiumMg = c.getDouble(c.getColumnIndexOrThrow("unit_sodium"))
             ),
             createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
         )
@@ -233,7 +248,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "kioku-intake.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }
 

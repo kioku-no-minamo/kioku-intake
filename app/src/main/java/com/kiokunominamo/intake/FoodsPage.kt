@@ -24,7 +24,8 @@ private fun rowRadii(index: Int, count: Int): FloatArray = when {
 private fun MainActivity.foodMacroLine(food: Food): String =
     L.t(
         "per_serving_nutrients_format",
-        fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG)
+        fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG),
+        fmtGrams(food.unit.sodiumMg)
     )
 
 private fun MainActivity.foodKcal(food: Food): String =

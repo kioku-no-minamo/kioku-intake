@@ -139,7 +139,8 @@ internal fun MainActivity.buildEditorPage(): View {
         previewMacros.text = if (activeFood == null) "" else {
             L.t(
                 "per_serving_nutrients_format",
-                fmtGrams(preview.proteinG), fmtGrams(preview.carbsG), fmtGrams(preview.fatG)
+                fmtGrams(preview.proteinG), fmtGrams(preview.carbsG), fmtGrams(preview.fatG),
+                fmtGrams(preview.sodiumMg)
             )
         }
         previewMacros.visibility = if (activeFood == null) View.GONE else View.VISIBLE
@@ -194,7 +195,8 @@ internal fun MainActivity.buildEditorPage(): View {
             txt(
                 L.t(
                     "per_serving_nutrients_format",
-                    fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG)
+                    fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG),
+                    fmtGrams(food.unit.sodiumMg)
                 ),
                 TypeRole.BodyMedium.size,
                 c.onSecondaryContainer

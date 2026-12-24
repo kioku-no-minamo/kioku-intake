@@ -26,6 +26,7 @@ internal fun intakeErrorText(error: IntakeError): String = when (error) {
     IntakeError.FOOD_NAME_BLANK, IntakeError.FOOD_NAME_TOO_LONG -> L.t("error_food_name")
     IntakeError.FOOD_SERVING_BLANK, IntakeError.FOOD_SERVING_TOO_LONG -> L.t("error_food_serving")
     IntakeError.FOOD_KCAL_FORMAT, IntakeError.FOOD_KCAL_OUT_OF_RANGE -> L.t("error_food_energy")
+    IntakeError.FOOD_SODIUM_FORMAT, IntakeError.FOOD_SODIUM_OUT_OF_RANGE -> L.t("error_food_sodium")
     else -> L.t("error_food_macro")
 }
 
@@ -171,6 +172,7 @@ internal fun MainActivity.customFoodForm(initial: Food?): View {
     val proteinField = fullRoundField(c, initial?.let { formatQuantity(it.unit.proteinG) } ?: "", "0", decimal)
     val carbsField = fullRoundField(c, initial?.let { formatQuantity(it.unit.carbsG) } ?: "", "0", decimal)
     val fatField = fullRoundField(c, initial?.let { formatQuantity(it.unit.fatG) } ?: "", "0", decimal)
+    val sodiumField = fullRoundField(c, initial?.let { formatQuantity(it.unit.sodiumMg) } ?: "", "0", decimal)
 
     fun addField(labelKey: String, field: android.widget.EditText, first: Boolean = false) {
         column.addView(
@@ -188,6 +190,7 @@ internal fun MainActivity.customFoodForm(initial: Food?): View {
     addField("protein_g", proteinField)
     addField("carbs_g", carbsField)
     addField("fat_g", fatField)
+    addField("sodium_mg", sodiumField)
     val error = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
         visibility = View.GONE
         setPadding(0, dp(Space.s), 0, 0)
@@ -197,7 +200,7 @@ internal fun MainActivity.customFoodForm(initial: Food?): View {
         addView(column, android.widget.FrameLayout.LayoutParams(MATCH, WRAP))
         isFillViewport = false
     }
-    scroll.tag = FormRefs(nameField, servingField, kcalField, proteinField, carbsField, fatField, error)
+    scroll.tag = FormRefs(nameField, servingField, kcalField, proteinField, carbsField, fatField, sodiumField, error)
     return scroll
 }
 
@@ -208,6 +211,7 @@ internal data class FormRefs(
     val protein: android.widget.EditText,
     val carbs: android.widget.EditText,
     val fat: android.widget.EditText,
+    val sodium: android.widget.EditText,
     val error: android.widget.TextView
 )
 
@@ -238,7 +242,8 @@ internal fun MainActivity.openCustomFoodDialog(existing: Food? = null) {
                     refs.kcal.text.toString(),
                     refs.protein.text.toString(),
                     refs.carbs.text.toString(),
-                    refs.fat.text.toString()
+                    refs.fat.text.toString(),
+                    refs.sodium.text.toString()
                 )
             ) {
                 is IntakeResult.Valid -> {
