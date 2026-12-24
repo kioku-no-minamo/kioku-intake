@@ -7,12 +7,12 @@ Third-party assets remain under their own licenses:
 
 | Component | Used in | Upstream | License | Local license |
 | --- | --- | --- | --- | --- |
-| **Roboto** (Regular / Medium / Bold) | `res/font/roboto_*.ttf` | [googlefonts/roboto](https://github.com/googlefonts/roboto) | Apache License 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) · [Roboto-LICENSE.txt](Roboto-LICENSE.txt) |
-| **Material Symbols Rounded** | generated `res/drawable/ic_*.xml` | [google/material-design-icons](https://github.com/google/material-design-icons) | Apache License 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| **Noto Sans SC / Noto Sans JP** | `res/font/noto_sc_*.ttf`, `res/font/noto_jp_*.otf` | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) · [google/fonts](https://github.com/google/fonts) | SIL Open Font License 1.1 | [licenses/OFL-1.1.txt](licenses/OFL-1.1.txt) |
-| **RapidOcrAndroidOnnx 1.3.0** (RapidOCR Android wrapper, ONNX Runtime native libraries, libRapidOcr) | `third_party/ocr/rapidocr-android-onnx-1.3.0.aar` → packaged Java API + `lib/<abi>/libonnxruntime.so` + `lib/<abi>/libRapidOcr.so` | [RapidAI/RapidOcrAndroidOnnx](https://github.com/RapidAI/RapidOcrAndroidOnnx) · [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | Apache License 2.0 (wrapper repository); ONNX Runtime MIT | [third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt](third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt) · [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| **PaddleOCR PP-OCRv3 models** (`ch_PP-OCRv3_det_infer.onnx`, `ch_PP-OCRv3_rec_infer.onnx`, `ch_ppocr_mobile_v2.0_cls_infer.onnx`, `ppocr_keys_v1.txt`) | embedded in the RapidOcrAndroidOnnx AAR below `assets/`; read directly via AssetManager | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache License 2.0 (model copyright belongs to PaddleOCR; see RapidOCR upstream notice) | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
-| **ZXing core 3.5.3** (pure-Java barcode decoding) | `third_party/barcode/zxing-core-3.5.3.jar` → compiled into the app's DEX; no native/resource payload | [zxing/zxing](https://github.com/zxing/zxing) | Apache License 2.0 | [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| **Roboto** (Regular / Medium / Bold) | `res/font/roboto_*.ttf` | [googlefonts/roboto](https://github.com/googlefonts/roboto) | Apache License 2.0 | [third_party/legal/Apache-2.0.txt](third_party/legal/Apache-2.0.txt) · [third_party/legal/Roboto.txt](third_party/legal/Roboto.txt) |
+| **Material Symbols Rounded** | generated `res/drawable/ic_*.xml` | [google/material-design-icons](https://github.com/google/material-design-icons) | Apache License 2.0 | [third_party/legal/Apache-2.0.txt](third_party/legal/Apache-2.0.txt) |
+| **Noto Sans SC / Noto Sans JP** | `res/font/noto_sc_*.ttf`, `res/font/noto_jp_*.otf` | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) · [google/fonts](https://github.com/google/fonts) | SIL Open Font License 1.1 | [third_party/legal/OFL-1.1.txt](third_party/legal/OFL-1.1.txt) |
+| **RapidOcrAndroidOnnx 1.3.0** (RapidOCR Android wrapper, ONNX Runtime native libraries, libRapidOcr) | `third_party/ocr/rapidocr-android-onnx-1.3.0.aar` → packaged Java API + `lib/<abi>/libonnxruntime.so` + `lib/<abi>/libRapidOcr.so` | [RapidAI/RapidOcrAndroidOnnx](https://github.com/RapidAI/RapidOcrAndroidOnnx) · [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | Apache License 2.0 (wrapper repository); ONNX Runtime MIT | [third_party/legal/RapidOcrAndroidOnnx.txt](third_party/legal/RapidOcrAndroidOnnx.txt) · [third_party/legal/Apache-2.0.txt](third_party/legal/Apache-2.0.txt) |
+| **PaddleOCR PP-OCRv3 models** (`ch_PP-OCRv3_det_infer.onnx`, `ch_PP-OCRv3_rec_infer.onnx`, `ch_ppocr_mobile_v2.0_cls_infer.onnx`, `ppocr_keys_v1.txt`) | embedded in the RapidOcrAndroidOnnx AAR below `assets/`; read directly via AssetManager | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache License 2.0 (model copyright belongs to PaddleOCR; see RapidOCR upstream notice) | [third_party/legal/Apache-2.0.txt](third_party/legal/Apache-2.0.txt) |
+| **ZXing core 3.5.3** (pure-Java barcode decoding) | `third_party/barcode/zxing-core-3.5.3.jar` → compiled into the app's DEX; no native/resource payload | [zxing/zxing](https://github.com/zxing/zxing) | Apache License 2.0 | [third_party/legal/Apache-2.0.txt](third_party/legal/Apache-2.0.txt) |
 
 ## Attribution notes
 
@@ -46,4 +46,8 @@ Third-party assets remain under their own licenses:
 - **Other runtime libraries.** Aside from the OCR and barcode dependencies above,
   only Android framework APIs and the pure-Kotlin `kioku-design` submodule are used.
 
-If a modified build is redistributed, retain this file and `licenses/`.
+The project itself is licensed under **MIT** ([root LICENSE](LICENSE)). Apache-2.0
+and SIL OFL 1.1 apply only to their listed third-party components; their unchanged
+license texts live under [`third_party/legal/`](third_party/legal/) and are not
+additional licenses for kioku-intake's own source. If a modified build is
+redistributed, retain this file and `third_party/legal/`.

@@ -16,8 +16,8 @@ Usage:
     python tools/fetch_ocr_artifacts.py          # download missing/mismatched
     python tools/fetch_ocr_artifacts.py --check  # verify local files only
 
-Keep the license in third_party/licenses/ and THIRD_PARTY_NOTICES.md when
-redistributing. Model copyright belongs to PaddleOCR (Apache-2.0).
+Keep the third-party notice texts in third_party/legal/ and THIRD_PARTY_NOTICES.md
+when redistributing. Model copyright belongs to PaddleOCR (Apache-2.0).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ ARTIFACTS = [
         "735efdaeb7e43591eeabbb52d34064dea68aa0fcfc4554d04a0bfe44334e6e18",
     ),
     (
-        ROOT / "third_party/licenses/RapidOcrAndroidOnnx-LICENSE.txt",
+        ROOT / "third_party/legal/RapidOcrAndroidOnnx.txt",
         "https://raw.githubusercontent.com/RapidAI/RapidOcrAndroidOnnx/main/LICENSE",
         None,
     ),
