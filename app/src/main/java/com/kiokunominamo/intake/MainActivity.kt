@@ -2,12 +2,14 @@ package com.kiokunominamo.intake
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -27,6 +29,7 @@ import com.kiokunominamo.design.Space
 import com.kiokunominamo.design.StateLayer
 import com.kiokunominamo.design.TypeRole
 import com.kiokunominamo.design.withAlpha
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
@@ -73,6 +76,7 @@ class MainActivity : Activity() {
 
     internal var scanImage: Bitmap? = null
     internal var scanStatus: ScanStatus = ScanStatus.Idle
+    private var captureFile: File? = null
     private var scanGeneration: Int = 0
     private val ocrExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -80,6 +84,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureFile = savedInstanceState?.getString(KEY_CAPTURE_FILE)?.let { name ->
+            File(CaptureFileProvider.directory(this), name).takeIf { it.isFile }
+        }
+        cleanupCaptureFiles(keep = captureFile)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -162,8 +170,14 @@ class MainActivity : Activity() {
         pageMotion?.cancel()
         scanGeneration++
         ocrExecutor.shutdownNow()
+        cleanupCaptureFiles()
         store.close()
         super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        captureFile?.let { outState.putString(KEY_CAPTURE_FILE, it.name) }
+        super.onSaveInstanceState(outState)
     }
 
     /** Resolve shared colors from preferences. Safe before the content view is installed. */
@@ -336,6 +350,7 @@ class MainActivity : Activity() {
     }
 
     internal fun openNewIntake() {
+        cleanupCaptureFiles()
         screen = Screen.TODAY
         editorEntryId = null
         editorMeal = defaultMealForNow()
@@ -374,6 +389,7 @@ class MainActivity : Activity() {
     }
 
     internal fun openEditorWithRecognizedFood(food: Food) {
+        cleanupCaptureFiles()
         editorEntryId = null
         editorMeal = defaultMealForNow()
         editorFood = food
@@ -386,6 +402,7 @@ class MainActivity : Activity() {
 
     internal fun leaveOcr() {
         scanGeneration++
+        cleanupCaptureFiles()
         screen = Screen.TODAY
         render(true)
     }
@@ -405,12 +422,73 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Launch the system camera app for a full-resolution still into a private cache file.
+     * The camera receives a temporary write grant for exactly that content URI; no CAMERA or
+     * storage runtime permission is needed by Kioku Intake itself.
+     */
+    internal fun startCameraCapture() {
+        val dir = try {
+            CaptureFileProvider.directory(this)
+        } catch (e: Exception) {
+            toast(L.t("ocr_no_camera"))
+            return
+        }
+        cleanupCaptureFiles()
+        val file = try {
+            File.createTempFile("capture_", ".jpg", dir)
+        } catch (e: Exception) {
+            toast(L.t("ocr_no_camera"))
+            return
+        }
+        captureFile = file
+        val output = CaptureFileProvider.uriFor(file)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, output)
+            clipData = ClipData.newRawUri("kioku-label-capture", output)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_OCR_CAMERA)
+        } catch (e: Exception) {
+            file.delete()
+            captureFile = null
+            toast(L.t("ocr_no_camera"))
+        }
+    }
+
+    /** Delete only the app's own OCR capture cache; never touches picked document images. */
+    private fun cleanupCaptureFiles(keep: File? = null) {
+        try {
+            val dir = CaptureFileProvider.directory(this)
+            dir.listFiles()?.forEach { if (it.isFile && it != keep) it.delete() }
+        } catch (_: Exception) {
+            // Cache cleanup is best-effort and must never block navigation/teardown.
+        }
+        captureFile = keep?.takeIf { it.isFile }
+    }
+
     @Deprecated("Framework activity result API for minSdk 26")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_OCR_IMAGE && resultCode == RESULT_OK) {
-            data?.data?.let { startOcr(it) }
+            data?.data?.let {
+                cleanupCaptureFiles()
+                startOcr(it)
+            }
+        } else if (requestCode == REQUEST_OCR_CAMERA) {
+            if (resultCode == RESULT_OK) {
+                val captured = captureFile
+                if (captured != null && captured.isFile) {
+                    startOcr(CaptureFileProvider.uriFor(captured))
+                } else {
+                    toast(L.t("ocr_no_camera"))
+                }
+            } else {
+                cleanupCaptureFiles()
+            }
         }
     }
 
@@ -522,6 +600,8 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_OCR_IMAGE = 4201
+        const val REQUEST_OCR_CAMERA = 4202
+        const val KEY_CAPTURE_FILE = "ocr_capture_file"
     }
 }
 

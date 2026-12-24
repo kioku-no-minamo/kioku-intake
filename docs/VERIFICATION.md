@@ -2,6 +2,26 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.5.0 · App内相机拍摄
+
+最终产物：**`KiokuIntake-0.5.0.apk`，51,364,787 bytes**，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；versionCode5 / versionName0.5.0，apksigner v2/v3通过；`aapt2 dump permissions`仍只有package（**零权限，无CAMERA/存储权限**）。Manifest保留私有`:ocr`worker并新增私有`CaptureFileProvider` authority `com.kiokunominamo.intake.capturefiles`，exported=false、grantUriPermissions=true，无新依赖。
+
+### 自动检查
+
+shared29、domain49、OCR parser/策略368、`check_i18n.py` UI **172/172** +food24/24、`check_m3e.py` **25 Kotlin files**/40 Rounded drawables/zero manifest permissions、`fetch_material_icons.py --check` **37 XML**、`fetch_ocr_artifacts.py --check` AAR+ZXing通过；`build.ps1` 30源文件（25 App +5 shared）、134 class。`git diff --check`通过。v0.4→v0.5仅新增相机输入/UI/strings/icon/docs，OCR数值与条码算法未改，其368项纯测试保持通过。
+
+### 最终APK · 模拟器实际拍摄流程
+
+设备为Android17 x86_64模拟器，系统Camera2 `com.android.camera2/com.android.camera.CaptureActivity`，`-camera-back virtualscene -camera-front emulated`；虚拟场景不是营养标签，所以只验证相机链路/预览/返回/生命周期，不把0字段当OCR回归。
+
+1. 安装最终APK，强制停止后启动：Today显示FILLED「Take label photo」在[42,943][473,1069]，其下为TONAL「Scan nutrition label」。点击拍摄后topResumedActivity为系统Camera2.
+2. 点Shutter→系统相机Retake/Done/Cancel审核界面→点Done；top resumed回到`com.kiokunominamo.intake/.MainActivity`，自动进入Label scan。最终APK复测13s出现「0 fields found,6 need review」、刚拍摄的虚拟场景全分辨率预览、条码未检出；第一次最终代码流程为20s。`AndroidRuntime:E`/`libc:F`无崩溃。
+3. 结果页滚动可见「Retake photo」「Choose another image」「Cancel」。实际点Retake再次进入Camera2；按返回取消后回到原OCR结果页，原预览与字段保持。取消不会误用旧文件开始新识别。
+4. 外部隔离：`adb shell content read --uri content://com.kiokunominamo.intake.capturefiles/ocr-captures/nope.jpg` 返回`SecurityException: not exported from UID 10235`，其他应用/Shell不能直接读私有拍摄缓存。只有系统相机通过Intent临时grant能写当前空JPEG。
+5. 截图：`shots/camera05_viewfinder.png`（系统相机取景）、`shots/camera05_final_result.png`（最终APK回传照片与结果页）；生命周期/重拍取证`camera05_after_retake_cancel.xml`。未在实体相机真实标签上测试对焦/曝光/暗光，也不声称虚拟场景能验证OCR质量。
+
+实现/风险边界：这是调用系统相机界面的应用内拍摄入口，不是自绘Camera2取景器；全分辨率JPEG只写应用私有`cache/ocr-captures`，取消/重拍/返回/保存/新建/销毁清理，`onSaveInstanceState`只保留当前缓存文件名供进程重建；相册原图不复制不删除。详见[OCR.md](OCR.md#拍摄输入v050)。
+
 ## v0.4.0 · P0/P1 + 离线条码
 
 最终产物：**`KiokuIntake-0.4.0.apk`，51,360,619 bytes**，SHA-256 `8D289032DF5DD2812995DEE1E142A2B4711ED53E8F5983B25565ADA559ABA1DF`；apksigner v2/v3通过；`aapt2 dump permissions` 只有 package 行（零权限）；versionCode4 / versionName0.4.0，targetSdk36；manifest为私有`.OcrWorkerProvider`声明 `process=":ocr"`、`exported=false`、authority `com.kiokunominamo.intake.ocrworker`；无`OcrBenchActivity`/测试harness。

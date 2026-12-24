@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.kiokunominamo.intake"
-    android:versionCode="4"
-    android:versionName="0.4.0">
+    android:versionCode="5"
+    android:versionName="0.5.0">
 
     <!-- Intentionally no INTERNET permission: v0.1 is fully offline. -->
     <application
@@ -30,5 +30,11 @@
             android:authorities="com.kiokunominamo.intake.ocrworker"
             android:exported="false"
             android:process=":ocr" />
+        <!-- Full-resolution camera output: one-off write grant, private cache only. -->
+        <provider
+            android:name=".CaptureFileProvider"
+            android:authorities="com.kiokunominamo.intake.capturefiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -223,10 +223,21 @@ internal fun MainActivity.buildTodayPage(): View {
         }
     )
     col.addView(hero, margin(bottom = Space.m))
-    col.addView(
+    val scanActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    scanActions.addView(
+        m3Button(L.t("ocr_take_photo"), ButtonStyle.FILLED, c, R.drawable.ic_camera) {
+            startCameraCapture()
+        },
+        LinearLayout.LayoutParams(WRAP, WRAP)
+    )
+    scanActions.addView(
         m3Button(L.t("ocr_action"), ButtonStyle.TONAL, c, R.drawable.ic_scan) {
             startOcrPicker()
         },
+        LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.s) }
+    )
+    col.addView(
+        scanActions,
         LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
     )
 

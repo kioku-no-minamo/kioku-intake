@@ -4,7 +4,7 @@
 
 > 一个极简的离线摄入日志。数据仅保留于本设备。网络权限未声明。
 
-当前版本：**v0.4.0**（versionCode 4）。
+当前版本：**v0.5.0**（versionCode 5）。
 
 ## 当前能力
 
@@ -13,7 +13,8 @@
 - **食物库**：内置常见食物参考值与自定义食物管理。
 - **计划**：每日能量与蛋白质 / 碳水 / 脂肪目标。
 - **设置**：7 套主题、Dynamic Color、浅色 / 深色 / 跟随系统、AMOLED、中文 / English。
-- **OCR（离线）**：选择营养标签图片 → 本设备 RapidOCR / PaddleOCR PP-OCRv3 检测识别 → 按表列隔离、重组营养行 → 中英文营养字段解析为可编辑草稿 → 确认后保存为自定义食物并继续记录摄入。每张扫描在独立短命工作进程中运行，横放标签自动转正，多表页面仅采用最左表且全部标「需确认」；自动名称只采用明确的食品名称/产品名称字段。真实瓶照四项宏量全部正确，详见 [docs/OCR.md](docs/OCR.md)。
+- **直接拍摄标签（离线）**：今日页「拍摄标签 / Take label photo」调用本机系统相机应用拍一张全分辨率 JPEG，自动回到扫描页预览并识别；结果页/失败页可「重新拍摄」，也可继续从相册选择。相机只获得应用私有缓存中单次写入授权，图片不进入公共相册、不联网、不需要声明 CAMERA 或存储权限，离开/保存/取消后清理临时文件。
+- **OCR（离线）**：拍摄或选择营养标签图片 → 本设备 RapidOCR / PaddleOCR PP-OCRv3 检测识别 → 按表列隔离、重组营养行 → 中英文营养字段解析为可编辑草稿 → 确认后保存为自定义食物并继续记录摄入。每张扫描在独立短命工作进程中运行，横放标签自动转正，多表页面仅采用最左表且全部标「需确认」；自动名称只采用明确的食品名称/产品名称字段。真实瓶照四项宏量全部正确，详见 [docs/OCR.md](docs/OCR.md)。
 - **商品条形码（离线）**：同一张图片在设备上解码 **EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128**，在结果页显示可选择的数字与格式；使用 ZXing core 3.5.3，带校验的条码格式才返回。当前只在扫描结果展示，不写入食物数据库。原瓶照条码被裁切时不会猜测。
 - **离线**：SQLite 本地持久化；无账号、无网络；OCR 使用内置 RapidOcrAndroidOnnx 1.3.0（ONNX Runtime + PP-OCRv3 模型），条码使用内置 ZXing。图片、识别文本与条码不离开设备。
 
@@ -39,7 +40,7 @@ python tools\fetch_ocr_artifacts.py --check
 .\build.ps1
 ```
 
-默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.4.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖。
+默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.5.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖；拍摄通过系统相机 Intent，不新增依赖。
 
 Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 

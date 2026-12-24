@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.0 · 2026-12-24
+
+- **App内直接拍摄标签**：Today新增 FILLED「拍摄标签 / Take label photo」入口；原「识别营养标签」保留为 TONAL 相册选择。Ready/Failed页新增「重新拍摄 / Retake photo」，与从相册重选、取消并列。
+- 使用系统相机 `MediaStore.ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT` 拍**全分辨率 JPEG**，拍完回到同一扫描流（预览→OCR→条码），不是缩略图。相机界面为系统 Camera2，不新增CameraX/Gradle依赖。
+- 新增私有`CaptureFileProvider`（`exported=false`, `grantUriPermissions=true`）：相机只获得`cacheDir/ocr-captures/capture_*.jpg`单文件的临时读/写授权；Provider校验规范化路径，拒绝目录外文件，提供image/jpeg及OpenableColumns。无需声明CAMERA或存储权限，APK仍零权限。
+- 取消拍摄回到原页面并清理文件；重新拍摄、选相册、返回、保存、手动新建与销毁时清理应用拍摄缓存。`onSaveInstanceState`保存当前缓存文件名，进程回收后可恢复待处理拍摄；启动时清理孤儿缓存。外部相册原图从不被复制或删除。
+- 相机图标为官方Material Symbols Rounded `photo_camera`，由脚本生成，drawable由39增至40。
+- 最终`KiokuIntake-0.5.0.apk`：51,364,787 bytes，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；versionCode5，签名v2/v3通过，零权限。自动检查：shared29、domain49、OCR368、i18n172/172、M3E25 Kotlin files/40 Rounded、icons37、资产校验通过。
+- Android17 x86_64模拟器系统Camera2(virtualscene)最终APK实测：点Take label photo→相机→Shutter→Done→自动回App扫描，显示刚拍的照片和0字段Review/未检测条码；Retake再次进入相机，取消返回保留原结果；Shell访问CaptureFileProvider被SecurityException拒绝。未在实体相机/真实标签实拍环境验证成片质量；OCR/条码算法本轮未改。
+
 ## v0.4.0 · 2026-12-22
 
 ### P0 · 稳定性与多表安全

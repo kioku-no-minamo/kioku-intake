@@ -322,6 +322,13 @@ internal fun MainActivity.buildScanPage(): View {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
+            val retake = m3Button(
+                L.t("ocr_take_again"), ButtonStyle.TONAL, c, R.drawable.ic_camera
+            ) { startCameraCapture() }
+            col.addView(
+                retake,
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.s) }
+            )
             secondary.addView(
                 m3Button(L.t("ocr_choose_again"), ButtonStyle.TONAL, c, R.drawable.ic_gallery) {
                     startOcrPicker()
@@ -354,12 +361,19 @@ internal fun MainActivity.buildScanPage(): View {
             scanImage?.let {
                 col.addView(ocrPreview(it, 320f), margin(bottom = Space.l))
             }
+            val retake = m3Button(
+                L.t("ocr_take_again"), ButtonStyle.FILLED, c, R.drawable.ic_camera
+            ) { startCameraCapture() }
+            col.addView(
+                retake,
+                LinearLayout.LayoutParams(MATCH, WRAP)
+            )
             val choose = m3Button(
-                L.t("ocr_choose_again"), ButtonStyle.FILLED, c, R.drawable.ic_gallery
+                L.t("ocr_choose_again"), ButtonStyle.TONAL, c, R.drawable.ic_gallery
             ) { startOcrPicker() }
             col.addView(
                 choose,
-                LinearLayout.LayoutParams(MATCH, WRAP)
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
             )
             val manual = m3Button(L.t("new_intake"), ButtonStyle.OUTLINED, c, R.drawable.ic_add) {
                 openNewIntake()

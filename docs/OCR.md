@@ -1,8 +1,8 @@
-# kioku-intake · 离线 OCR 与商品条码（v0.4.0）
+# kioku-intake · 离线 OCR、拍摄与商品条码（v0.5.0）
 
 ## 定位
 
-从食品包装照片生成**可编辑、可核对的营养草稿**，并可同时提取图片中的商品条形码。全部在设备离线执行：不声明网络权限，不上传图片/识别文本/条码，不提供联网商品查询。
+从食品包装照片生成**可编辑、可核对的营养草稿**，并可同时提取图片中的商品条形码。照片可以直接在 App 内点「拍摄标签」用系统相机拍摄，也可以从系统文档选择器选已有图片。全部在设备离线执行：不声明网络权限，不上传图片/识别文本/条码，不提供联网商品查询。
 
 - OCR 只解析：食品名称、份量基准、能量、蛋白质、碳水、脂肪。
 - 条形码只提取并展示：EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128；不把条码写入食物数据库。
@@ -12,12 +12,20 @@
 
 ## 使用流程
 
-1. 今日页点「识别营养标签 / Scan nutrition label」。
-2. 系统文档选择器选择一张图片（`image/*`；无相机/存储权限）。
+1. 今日页有主操作「拍摄标签 / Take label photo」（FILLED，相机图标）和次操作「识别营养标签 / Scan nutrition label」（TONAL，相册图标）；结果页/失败页也有「重新拍摄 / Retake photo」。也可继续从相册选图。
+2. 拍摄路径通过 `MediaStore.ACTION_IMAGE_CAPTURE` 与 `EXTRA_OUTPUT` 打开本机系统相机界面，拍完按 Done 即回到 App；取消返回原页面。相册路径仍是 `ACTION_OPEN_DOCUMENT image/*`。
 3. UI 后台线程加载轻量 RGB 预览并调用私有的 `content://com.kiokunominamo.intake.ocrworker/ocr`。
 4. 独立 `:ocr` 进程解码/预处理/运行 RapidOCR，同时用 ZXing 尝试解码条码，返回行、置信度、表数量、方向与条码。
 5. 父进程应用修复、解析、Review 策略；每轮 OCR 后杀掉 worker，再启动下一次旋转或栅格尝试。结果页显示唯一 `primaryContainer` hero、原图（若旋转则正向）、通知、条码卡和六字段表单。
-6. 用户确认/编辑后保存仍走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → Editor（自动选中食物）→ Today。图片、OCR文本、条码不落 DB/cache/log。
+6. 用户确认/编辑后保存仍走 `IntakeRules.validateCustomFood` → `IntakeStore.saveCustomFood` → Editor（自动选中食物）→ Today。OCR文本、条码不落 DB/cache/log；相册选图不复制；拍摄的临时 JPEG 仅在私有 `cache/ocr-captures` 中供当前任务使用并按生命周期清理，不进公共相册。
+
+## 拍摄输入（v0.5.0）
+
+- **不新增依赖、不新增敏感权限**：使用系统相机应用拍照；本 App 不声明 `CAMERA`，也不需要存储/媒体权限。没有相机应用/启动失败会 toast「没有可用的相机应用」，不影响相册路径。
+- **全分辨率写入私有缓存**：`CaptureFileProvider` 是私有的 `ContentProvider`（authority `com.kiokunominamo.intake.capturefiles`，`exported=false`，`grantUriPermissions=true`）。`startCameraCapture()` 在 `cacheDir/ocr-captures/` 用 `createTempFile("capture_", ".jpg")` 建空 JPEG，然后只把该文件的 `content://` URI 作为 `EXTRA_OUTPUT` 交给相机，并同时设置读/写 URI grant 与 `ClipData`，权限随 Intent 一次性授予。相机没有整个目录/公共存储访问权。
+- Provider 只接受规范化后直接位于 `ocr-captures` 下的已有常规文件；拒绝路径穿越、其他目录或非图片路径。`getType=image/jpeg`，`query` 提供 `DISPLAY_NAME/SIZE`，`openFile`只映射常规读写模式。相机成功写入实际照片，App 随后用同一 URI 交给`:ocr`工作进程做 EXIF/图像解码；不另存到图库。
+- **生命周期与清理**：`onActivityResult(REQUEST_OCR_CAMERA)` 收到 `RESULT_OK` 后进入原有扫描流程；取消则删除空文件并留在原页面。`onSaveInstanceState` 只保存当前缓存文件名，进程被回收后可恢复待处理拍摄；`onCreate`清理非当前文件的孤儿缓存；重新拍摄/选相册/返回/保存/进入手动新建/`onDestroy`删除应用自己的拍摄缓存。通过相册选入的外部文档从未被复制或删除。
+- **实测（Android17 x86_64 模拟器，系统 Camera2，virtualscene）**：最终 v0.5.0 点 Today「Take label photo」→ 系统相机预览 → Shutter → 相机 Retake/Done/Cancel → 点 Done → 自动回 App，20s 后得到「0 fields found,6 need review」并显示刚拍摄的虚拟场景预览与条码未检出卡片。结果页向下可见「Retake photo / Choose another image / Cancel」；实际点 Retake 再次进入相机，按返回取消后原 OCR/预览仍在。`aapt2 dump permissions` 仍只有 package 行（零权限）；无崩溃。
 
 ## 内存与进程边界（P0）
 
@@ -86,5 +94,5 @@
 - 仅一张原瓶照 + GB28050 curated106；真实组16张（含双表R016）人工核对。设计图79张无逐格真值，只能报覆盖/置信度/一致性线索，不能报准确率。
 - v0.4真实16张宏量63/64正确、0错填、1缺失（R003蛋白9.5未被OCR识别，未反算猜测）；全对15/16。数值高置信46/46正确；17个正确格仍被保守标Review。`Review=0`真实仅R010/R012，二者人工全对。名称准确保守但只覆盖7/16。
 - v0.4比v0.3更少 `validDraft`/`review0`（55/44 vs74/69）是刻意：名称不再乱填、多表/修复/推断必须Review。数值非空由399/424提升到406/424。
-- 只解析能量/三大营养素；钠、维生素、糖等即使OCR识别也不写入宏量。无相机拍照、手动裁剪或表选择UI；多表仅固定采用最左表并警告。无实体手机整批验证（模拟器API37 x86_64）。
+- 只解析能量/三大营养素；钠、维生素、糖等即使OCR识别也不写入宏量。已有应用内拍摄入口（系统相机界面；不是自绘 Camera2 取景器）、手动裁剪或表选择UI；多表仅固定采用最左表并警告。无实体手机整批验证（模拟器API37 x86_64）；虚拟场景验证了拍摄/返回/重拍，不代表真实相机对焦/闪光/暗光画质。
 - 条码不存DB；不联网查询；不保证所有角度/尺码/反光均可读。OCR极端模糊、完全缺字仍会留空Review，不把猜测伪装为确定。

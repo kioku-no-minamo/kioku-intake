@@ -95,6 +95,7 @@ ICONS: dict[str, Icon] = {
     # OCR entry / scan flow.
     "ic_scan": Icon("OCR", ("document_scanner", "scanner", "qr_code_scanner")),
     "ic_gallery": Icon("OCR", ("photo_library", "image", "add_photo_alternate")),
+    "ic_camera": Icon("OCR", ("photo_camera", "camera_alt")),
     "ic_refresh": Icon("OCR", ("refresh", "sync")),
 }
 

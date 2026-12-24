@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.4.0`，versionCode 4。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.5.0`，versionCode 5。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -34,6 +34,7 @@
 | `OcrValueRecovery.kt` | 纯Kotlin：安全的相邻行第二克值恢复，仅非多表+带值饱和脂肪行，标推断通知 |
 | `OcrResultPolicy.kt` | 纯Kotlin：显式名称才保留、多表全部Review、旋转/修复通知、方向数字证据 |
 | `BarcodeScanner.kt` | ZXing纯Java解码EAN/UPC/Code128、4方向，返回`BarcodeResult` |
+| `CaptureFileProvider.kt` | 私有缓存JPEG的受限ContentProvider；相机单次写授权、路径校验、OpenableColumns |
 | `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`，不依赖 Android |
 | `ScanPage.kt` | OCR三态页面、原图（旋转后正向）预览、通知卡、商品条码卡、可编辑草稿、识别原文 |
 
@@ -67,10 +68,11 @@
 - 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
 - 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
 
-## 离线 OCR与条码（v0.4.0）
+## 离线 OCR、拍摄与条码（v0.5.0）
 
-- Today 的 TONAL「识别营养标签」按钮调用 `startOcrPicker()` → 系统 `ACTION_OPEN_DOCUMENT image/*`，无权限声明。
-- `startOcr(uri)` 在单一后台 executor：先`OcrImages.loadPreview`给UI显示轻量RGB预览；`OcrWorkerClient.recognizeBest`经Binder调用私有`:ocr` worker（`exported=false`）。worker完成`OcrImages.load`→`OcrEngine.recognize`（RapidOCR+`BarcodeScanner`）→`RapidOcrRows.analyze`；每次返回后客户端shutdown并等子进程消失。**native引擎绝不进UI进程**：实测每次native RSS增加0.2–1.9GB且不回落；现在106次连续扫描父进程RSS126–143MB。`scanGeneration`使旧任务结果失效；不落盘图片/OCR/条码，不写调试日志。
+- Today 有 FILLED「拍摄标签」`startCameraCapture()` 与 TONAL「识别营养标签」`startOcrPicker()`。相机：`ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT` 指向 `CaptureFileProvider` 的私有缓存空JPEG URI，读/写URI grant + ClipData只给该文件；无CAMERA/存储权限/新依赖。相册：`ACTION_OPEN_DOCUMENT image/*`。Ready/Failed页提供Retake photo与从相册重选。
+- 拍摄文件在`cacheDir/ocr-captures/capture_*.jpg`：相机拍完全分辨率JPEG并Done后`onActivityResult(4202)`进入同一`startOcr(contentUri)`；取消删除。`onSaveInstanceState`保存当前缓存文件名，`onCreate`清理孤儿，重新拍摄/相册选图/返回/保存/手动新建/onDestroy删除。Provider exported=false、grantUriPermissions=true，仅打开规范路径下的cache文件，防路径穿越；外部相册文档不复制。
+- `startOcr(uri)` 在单一后台 executor：先`OcrImages.loadPreview`给UI显示轻量RGB预览；`OcrWorkerClient.recognizeBest`经Binder调用私有`:ocr` worker（`exported=false`）。worker完成`OcrImages.load`→`OcrEngine.recognize`（RapidOCR+`BarcodeScanner`）→`RapidOcrRows.analyze`；每次返回后客户端shutdown并等子进程消失。**native引擎绝不进UI进程**：实测每次native RSS增加0.2–1.9GB且不回落；现在106次连续扫描父进程RSS126–143MB。`scanGeneration`使旧任务结果失效；OCR文本/条码不落DB/cache/log，不写调试日志；拍摄临时JPEG按上述生命周期清理。
 - 方向：首遍0°数字证据为0才试90/270/180°（独立worker）；识别成功则预览也重载为正向并加`ROTATED_FOR_OCR`。栅格：默认7MP/3200px；四宏量证据<4时再试detail12MP/4000px与compact3.6MP/2600px（独立worker），以修复后数字字段最多为优。备用/大图遍失败保留已有结果；OOM/worker死亡映射`WORKER_FAILED`可见错误。
 - RapidOCR检测框是碎片。`RapidOcrRows`只把框首营养标签作锚，并按左缘聚类列；数值片段只归同列簇且位于锚点右侧的最近标签。重复主营养素锚点⇒多表：只选最左表解析，`allLines`保留全部；`OcrResultPolicy`将可见字段全部压到<65并加`MULTIPLE_TABLES`。行置信度取锚点+附件最低分，防止低分数字被高分标签掩盖。`bo/b0/Og/0`等零克混淆只对宏量锚点规范`0g`。
 - `OcrLineRepair`修复有证据的字符/单位（4.69→4.6g、08→0g、手焦→千焦、OkJ→0kJ、碳水花合物等），任何改动行强制≤64。`OcrParser`在宏量段内尝试后续数字候选。`OcrValueRecovery`仅在非多表、脂肪缺失、蛋白行含两个克值、另有带值饱和脂肪行时取第二克值作脂肪并标`INFERRED_FROM_ROW`/≤64；不根据能量或NRV猜值。
