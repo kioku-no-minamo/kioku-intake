@@ -2,6 +2,23 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.6.1 · 结果页动作区 + 新标实拍钠修复
+
+最终产物：**`KiokuIntake-0.6.1.apk`，51,368,883 bytes**，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；versionCode7 / versionName0.6.1；v2/v3签名、零权限。测试：shared29、domain55、OCR **386 passed**（新增6条竖排矿物回归）、i18n175/175、M3E25 files/40 Rounded、icons37/资产校验全部通过。临时OCR debug APK仅用于拿原始框，最终源码/APK不含`OcrDebugActivity`。
+
+### 新实拍 `IMG20261225185647.jpg` 钠失败根因与修复
+
+- 原图3072×4096，SHA-256 `6A0A36627CD6F3B9C7D258FE8DDAA3C999F00B67841B502188DF68608CC32B90`；营养表黑底白字。v0.6原始运行OCR mean77/tableCount1，结果已能读kcal382.89、protein11、carbs61.1、fat8、serving100g，但`sodiumMg=""`。真值标签：每100g能量1602kJ、蛋白11.0g、脂肪8.0g、碳水61.1g、钠8mg。
+- 实际RapidOCR框：`膳食纤维` x555..794 y1270..1351 h81，一个**`钠磷钾镁铁锌` x558..638 y1352..1825 h473**；数值`8毫克(mg)` x928..1256 y1379..1461 h82。旧`sameDetectedLabel`只要求同OTHER且水平重叠、centerY在大框0.65高度内，于是把钠矿物框当纤维重复框丢弃（fiber conf88>矿物框78）。随后8mg被归入fiber行，OCR原文出现`膳食纤维 8毫克(mg) 10.0(g) 40% 0%`且无含数值的钠行。并非相机/格式问题，用同一原图稳定复现；不是轻微置信度阈值问题。
+- 修复后`RapidOcrRows`只拆完全可由已知标签词表覆盖且高度≥2.2中位行的竖排框；合成`钠`框 top1352..1430.8、`stacked=true`并使用1.25倍垂直容差。`8毫克(mg)`与`0%`归钠；`10.0(g)`,`40%`仍归fiber；其他富集矿物质不进anchor，不会把228mg/294mg/106mg等误印到邻行。`sameDetectedLabel`还要求同文本或同一宏量主营养素的OCR变体，OTHER不同文本不得合并。
+- 修复后用相同Android OCR管线对原图实际运行：mean77、tableCount1、kcal382.89、protein11、carbs61.1、fat8、**sodiumMg8 / sodiumConfidence78（不标Review）**；OCR行`钠 8毫克(mg) 0%`，`膳食纤维 10.0(g) 40%`；mean77；debug记录`shots/ocr_benchmark/new_photo_probe_v061.json`。
+- 最终APK实际UI扫描该原图（通过Home From gallery→DocumentsUI）：hero `6 fields found,1 need review`、`Mean confidence 77%`、表单`Sodium (mg) 8`；条码卡`6973431860182 / EAN-13`；截图`shots/v061_newphoto_fields.png`。
+- 已通过`adb -s 192.168.1.1:9999 install -r KiokuIntake-0.6.1.apk`部署实体 **PLZ110（Android16）**：versionCode6/0.6.0→**7/0.6.1**，lastUpdateTime 2026-12-25 19:08:28，安装Success并保留应用数据；启动后topResumedActivity为MainActivity，无crash日志。
+
+### 结果页动作区（最终APK实际UI）
+
+- 旧版：Save整行后Retake photo独立左对齐、From gallery与Cancel在下一行漂移。新版：Save FILLED整行（含图标文字居中）；下一行两个TONAL等宽按钮——左相机`Retake photo` bounds[42,1554][529,1680]，右图片`From gallery` [550,1554][1038,1680]，间距21px；最下方`Cancel`为独立居中的TEXT按钮，整行触达[42,1691][1038,1817]。主操作、次操作、取消层级清楚，中文对应「保存并记录摄入 / 重新拍摄 / 从相册导入 / 取消」。最终模拟器截图`shots/v061_newphoto_fields.png`已目视确认。
+
 ## v0.6.0 · Home品牌、同行入口、Na钠
 
 最终产物：**`KiokuIntake-0.6.0.apk`，51,368,883 bytes**，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；versionCode6 / versionName0.6.0，apksigner v2/v3通过；`aapt2 dump permissions`仍只有package（零权限）；无新依赖、无schema之外存储。

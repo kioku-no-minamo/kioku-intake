@@ -11,7 +11,9 @@ data class OcrPiece(
     val left: Float,
     val top: Float,
     val right: Float,
-    val bottom: Float
+    val bottom: Float,
+    /** Synthesized by splitting one tall vertical OCR box into individual label rows. */
+    val stacked: Boolean = false
 ) {
     val centerY: Float get() = (top + bottom) / 2f
     val height: Float get() = (bottom - top).coerceAtLeast(1f)
@@ -49,6 +51,13 @@ object RapidOcrRows {
     private val headerWords = Regex("每\\s*100|NRV|项目|营养|成分|serving|per\\s+100", RegexOption.IGNORE_CASE)
     private val zeroGramAliases = setOf("bo", "b0", "og", "o0", "6o", "6g", "g", "o", "0")
     private val zeroEnergyAliases = setOf("okj", "okcal", "okkal")
+    private val ignoredStackedMinerals = setOf("磷", "钾", "镁", "铁", "锌", "钙", "铜", "锰", "碘", "硒")
+    private val stackedTokens = listOf(
+        "维生素b12", "碳水化合物", "膳食纤维", "饱和脂肪", "反式脂肪", "胆固醇",
+        "维生素a", "维生素b1", "维生素b2", "维生素b6", "维生素c", "维生素d", "维生素e", "维生素k",
+        "蛋白质", "能量", "脂肪", "烟酸", "叶酸", "泛酸", "生物素", "糖",
+        "钠", "磷", "钾", "镁", "铁", "锌", "钙", "铜", "锰", "碘", "硒"
+    ).sortedByDescending { it.length }
 
     private fun compact(text: String): String = text.replace(Regex("\\s+"), "").lowercase()
 
@@ -73,7 +82,10 @@ object RapidOcrRows {
                 t.startsWith("胆固醇") || t.startsWith("膽固醇") || t.startsWith("钠") ||
                 t.startsWith("鈉") || t.startsWith("维生素") || t.startsWith("維生素") ||
                 t.startsWith("钙") || t.startsWith("鈣") || t.startsWith("铁") || t.startsWith("鐵") ||
-                t.startsWith("钾") || t.startsWith("鉀") || t.startsWith("sugars") ||
+                t.startsWith("钾") || t.startsWith("鉀") || t.startsWith("磷") || t.startsWith("镁") ||
+                t.startsWith("鎂") || t.startsWith("锌") || t.startsWith("鋅") || t.startsWith("铜") ||
+                t.startsWith("銅") || t.startsWith("锰") || t.startsWith("錳") || t.startsWith("碘") ||
+                t.startsWith("硒") || t.startsWith("sugars") ||
                 t.startsWith("fiber") || t.startsWith("fibre") || t.startsWith("sodium") ||
                 t.startsWith("cholesterol") || t.startsWith("vitamin") || t.startsWith("calcium") ||
                 t.startsWith("iron") || t.startsWith("potassium") ||
@@ -87,16 +99,79 @@ object RapidOcrRows {
     private fun sameDetectedLabel(a: OcrPiece, b: OcrPiece): Boolean {
         val horizontalOverlap = min(a.right, b.right) - max(a.left, b.left)
         val minWidth = min(a.width, b.width)
-        return horizontalOverlap >= 0.45f * minWidth &&
+        val geometry = horizontalOverlap >= 0.45f * minWidth &&
             abs(a.centerY - b.centerY) <= 0.65f * max(a.height, b.height)
+        if (!geometry) return false
+        val ta = compact(a.text).trim('-', '—', '一')
+        val tb = compact(b.text).trim('-', '—', '一')
+        if (ta == tb) return true
+        // OCR variants of the same primary nutrient label can be deduplicated by kind.
+        // Never merge different "other" labels (e.g. 膳食纤维 vs a vertically stacked
+        // 钠/磷/钾/镁/铁/锌 mineral box) merely because both kind == OTHER.
+        val ka = anchorKind(a.text)
+        return ka == anchorKind(b.text) && ka in primaryKinds
+    }
+
+    /**
+     * RapidOCR sometimes emits a whole vertical column of short mineral labels as one tall
+     * box, e.g. "钠磷钾镁铁锌" with height ~6 rows. Keep it as one anchor would assign its
+     * first value (8 mg sodium) to the nearby fiber row and lose sodium entirely. Segment
+     * only when the complete text is a sequence of known label tokens and the box is at
+     * least ~2.2 normal line heights; split both geometry and text proportionally.
+     */
+    private fun splitStackedLabels(pieces: List<OcrPiece>): List<OcrPiece> {
+        if (pieces.isEmpty()) return pieces
+        val heights = pieces.map { it.height }.sorted()
+        val typical = heights[heights.size / 2]
+        val minStacked = max(180f, 2.2f * typical)
+        val out = ArrayList<OcrPiece>(pieces.size)
+        for (piece in pieces) {
+            if (piece.height < minStacked) { out.add(piece); continue }
+            val t = compact(piece.text)
+            if (t.length < 2) { out.add(piece); continue }
+            val tokens = ArrayList<String>()
+            var at = 0
+            while (at < t.length) {
+                val token = stackedTokens.firstOrNull { t.startsWith(it, at) }
+                if (token == null) break
+                tokens.add(token); at += token.length
+            }
+            if (at != t.length || tokens.size < 2) { out.add(piece); continue }
+            // Non-energy/mineral enrichment rows are not fields in this app. Keep the
+            // extracted sodium (and any stacked macro anchors) but do not let ignored
+            // minerals attract their neighbors' numbers.
+            val keptTokens = tokens.withIndex().filter { it.value !in ignoredStackedMinerals }
+            if (keptTokens.isEmpty()) { continue }
+            var consumed = 0
+            var previousY = piece.top
+            for (i in tokens.indices) {
+                val token = tokens[i]
+                val endChars = consumed + token.length
+                val endY = if (i == tokens.lastIndex) piece.bottom
+                else piece.top + piece.height * endChars / t.length
+                val endX = piece.left + piece.width * endChars / t.length
+                if (token !in ignoredStackedMinerals) {
+                    out.add(
+                        OcrPiece(
+                            token, piece.confidence, piece.left, previousY,
+                            max(piece.left + 1f, endX), endY, stacked = true
+                        )
+                    )
+                }
+                previousY = endY
+                consumed = endChars
+            }
+        }
+        return out
     }
 
     fun assemble(pieces: List<OcrPiece>): List<OcrTextLine> = analyze(pieces).lines
 
     fun analyze(pieces: List<OcrPiece>): OcrLayout {
-        val usable = pieces.filter {
+        val filtered = pieces.filter {
             it.text.isNotBlank() && it.right >= it.left && it.bottom >= it.top
         }
+        val usable = splitStackedLabels(filtered)
         if (usable.isEmpty()) return OcrLayout(emptyList(), emptyList(), 1, false)
 
         val uniqueAnchors = ArrayList<Anchored>()
@@ -178,7 +253,8 @@ object RapidOcrRows {
                     val a = group.piece
                     if (a.left > piece.left + 4f) continue
                     val topDelta = abs(piece.top - a.top)
-                    if (topDelta > 1.75f * max(a.height, piece.height)) continue
+                    val factor = if (a.stacked) 1.25f else 1.75f
+                    if (topDelta > factor * max(a.height, piece.height)) continue
                     val horizontalGap = max(0f, piece.left - a.right)
                     val score = topDelta + 0.05f * horizontalGap
                     if (score < bestScore) {

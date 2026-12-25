@@ -332,20 +332,21 @@ internal fun MainActivity.buildScanPage(): View {
             val retake = m3Button(
                 L.t("ocr_take_again"), ButtonStyle.TONAL, c, R.drawable.ic_camera
             ) { startCameraCapture() }
-            col.addView(
+            secondary.addView(
                 retake,
-                LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.s) }
+                LinearLayout.LayoutParams(0, WRAP, 1f)
             )
             secondary.addView(
                 m3Button(L.t("ocr_choose_again"), ButtonStyle.TONAL, c, R.drawable.ic_gallery) {
                     startOcrPicker()
-                }
-            )
-            secondary.addView(
-                m3Button(L.t("cancel"), ButtonStyle.TEXT, c) { leaveOcr() },
-                LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(Space.s) }
+                },
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
             )
             col.addView(secondary, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) })
+            col.addView(
+                m3Button(L.t("cancel"), ButtonStyle.TEXT, c) { leaveOcr() },
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+            )
 
             col.addView(
                 m3SectionHeader(L.t("ocr_raw_title"), "", c),

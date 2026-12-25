@@ -29,7 +29,7 @@
 | `Dialogs.kt` | M3E `MdDialog`、通用错误映射、自定义食物表单、删除确认 |
 | `OcrEngine.kt` | 图片解码/EXIF/额外旋转、灰度+自动对比度、7MP/12MP/3.6MP栅格预算、RapidOCR ONNX识别与文字框提取 |
 | `OcrWorker.kt` | 私有`:ocr` ContentProvider与阻塞客户端；每轮识别后回收进程；方向/备用栅格重试编排 |
-| `RapidOcrRows.kt` | 纯Kotlin：按标签列簇与表边界重组碎片框，检测多表、只用选中表，零克混淆与最低分置信度 |
+| `RapidOcrRows.kt` | 纯Kotlin：按标签列簇与表边界重组碎片框，拆分竖排矿物合并框，检测多表、零克混淆与最低分置信度 |
 | `OcrLineRepair.kt` | 纯Kotlin：受限OCR字符/单位修复，改动行强制<65并标通知 |
 | `OcrValueRecovery.kt` | 纯Kotlin：安全的相邻行第二克值恢复，仅非多表+带值饱和脂肪行，标推断通知 |
 | `OcrResultPolicy.kt` | 纯Kotlin：显式名称才保留、多表全部Review、旋转/修复通知、方向数字证据 |

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.6.1 · 2026-12-25
+
+### 扫描结果页动作区
+
+- 修复用户截图圈出的不齐排版：主操作「Save and log intake」保持FILLED整行触达；其下「Retake photo」与「From gallery」改为**同一行等宽TONAL按钮**（各占一半，图标+文字居中）；「Cancel」改为下方独立居中的TEXT按钮。不再出现重拍左挂、相册与取消漂移的混排。
+
+### 修复真实照片 Na 永远识别为空
+
+- 用户新瓶照`IMG20261225185647.jpg`（3072×4096）实测：RapidOCR检测到一个473px高的竖排合并框`钠磷钾镁铁锌`；旧`sameDetectedLabel`只看同为OTHER且几何重叠，误把它当`膳食纤维`重复锚点丢弃，于是`8毫克(mg)`被归到纤维行，钠永远空白。
+- `RapidOcrRows`新增竖排标签拆分：仅当整个高框文本可完整分词为已知营养素标签且高度≥2.2条正常行时，按原检测框位置切成单标签锚点；标记`stacked`的合成锚点使用更严格垂直容差，非本App解析的磷/钾/镁/铁/锌等富集矿物质不进锚点，避免抢走邻行数值或输出错配的矿物行。OCR重复框合并仅允许同文本（或同一宏量主营养素的OCR变体），OTHER不同类型不再互相吞掉。
+- 结果：同图同一App OCR管线识别`钠 8毫克(mg) 0%`，草稿`Sodium (mg)=8`、行置信度78（不标Review），同时`膳食纤维=10.0g`仍只归纤维；其余宏量/能量保持 kcal382.89、protein11、carbs61.1、fat8、serving100g，条码6973431860182。
+- 自动测试OCR parser由380增至**386 passed**：新增真实框几何回归（高合并矿物框拆钠、8mg不能归给磷228mg、fiber不含8mg、sodium 8mg置信度/解析）。
+- 最终`KiokuIntake-0.6.1.apk`：51,368,883 bytes，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；versionCode7，v2/v3通过，零权限。模拟器最终App选该原图：`6 fields found,1 need review`、mean77、Sodium(mg)8、Screenshot `shots/v061_newphoto_fields.png`；结果页动作按钮bounds同排等宽[42,1554][529,1680]/[550,1554][1038,1680]，Cancel居中独立行。
+- 已`adb install -r`部署实体PLZ110（Android16）：Success，versionCode7/name0.6.1，保留数据；启动后top resumed为kioku-intake MainActivity，无crash日志。
+
 ## v0.6.0 · 2026-12-24
 
 ### Home / Kioku Ledger风格

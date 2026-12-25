@@ -912,6 +912,37 @@ fun main() {
     check("sodium: ambiguous table caps sodium confidence", sodiumAmbiguous.sodiumConfidence == 64)
     check("sodium: ambiguous table retains value for review", sodiumAmbiguous.sodiumMg == "24")
 
+    // Real IMG20261225185647: RapidOCR returned all six vertical mineral labels as one
+    // 473px-tall box, which used to be mistaken for a duplicate fiber anchor and lose 8mg Na.
+    val stackedMinerals = listOf(
+        piece("膳食纤维", 88, 555f, 1270f, 794f, 1351f),
+        piece("10.0(g)", 79, 930f, 1288f, 1155f, 1380f),
+        piece("40%", 87, 1555f, 1291f, 1699f, 1359f),
+        piece("钠磷钾镁铁锌", 78, 558f, 1352f, 638f, 1825f),
+        piece("8毫克(mg)", 81, 928f, 1379f, 1256f, 1461f),
+        piece("0%", 87, 1582f, 1375f, 1698f, 1446f),
+        piece("228毫克(mg)", 76, 934f, 1463f, 1320f, 1545f),
+        piece("33%", 86, 1549f, 1461f, 1692f, 1529f),
+        piece("294毫克(mg)", 80, 936f, 1544f, 1319f, 1625f),
+        piece("15%", 82, 1547f, 1544f, 1689f, 1611f),
+        piece("106毫克(mg)", 78, 942f, 1628f, 1315f, 1707f),
+        piece("35%", 86, 1541f, 1626f, 1684f, 1692f),
+        piece("2.8毫克(mg)", 76, 938f, 1708f, 1294f, 1788f),
+        piece("19%", 84, 1543f, 1705f, 1681f, 1771f),
+        piece("2.25毫克(mg)", 77, 939f, 1789f, 1329f, 1868f),
+        piece("20%", 87, 1536f, 1786f, 1677f, 1852f)
+    )
+    val mineralLayout = RapidOcrRows.analyze(stackedMinerals)
+    val sodiumMineralLine = mineralLayout.lines.firstOrNull { it.text.startsWith("钠 ") }
+    check("stacked minerals: 钠 split into its own row", sodiumMineralLine != null, mineralLayout.lines.joinToString { it.text })
+    check("stacked minerals: sodium owns 8mg not phosphorus 228mg", sodiumMineralLine?.text?.contains("8毫克(mg)") == true && sodiumMineralLine.text.contains("228") == false, sodiumMineralLine?.text ?: "")
+    val fiberMineralLine = mineralLayout.lines.firstOrNull { it.text.startsWith("膳食纤维") }
+    check("stacked minerals: fiber keeps 10g but not sodium 8mg", fiberMineralLine?.text?.contains("10.0(g)") == true && fiberMineralLine?.text?.contains("8毫克") == false, fiberMineralLine?.text ?: "")
+    val mineralDraft = OcrParser.parse(mineralLayout.lines)
+    expect("stacked minerals: OCR draft sodium 8mg", mineralDraft.sodiumMg, "8")
+    check("stacked minerals: confident sodium is not Review", mineralDraft.sodiumConfidence >= OcrParser.CONFIDENCE_REVIEW)
+    expect("stacked minerals: fiber still not sodium", mineralDraft.carbs, "")
+
     // ---- summary ----
     println()
     println("ocr parser: $passed passed, $failed failed")
