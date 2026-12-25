@@ -2,6 +2,26 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.7.0 · 离线 AI 摄入导入
+
+最终产物：**`KiokuIntake-0.7.0.apk`，51,413,939 bytes**，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；versionCode8 / versionName0.7.0；apksigner v2/v3通过；`aapt2 dump permissions`仅`package: com.kiokunominamo.intake`（**仍然零权限，无INTERNET**）。Manifest只增加`launchMode=singleTop`与`ACTION_SEND text/plain`声明；没有AI SDK、网络库或新Gradle/AndroidX依赖。
+
+### 自动检查
+
+- shared **29 passed**；domain **86 passed**（原55 + AI导入 **31** 条）；OCR **386 passed**；i18n **249/249** key pairs、food24/24、占位符一致、无第二人称/感叹号/emoji、Noto SC完整；M3E **27 Kotlin files**、每页唯一`primaryContainer`（checker已纳入AiImportPage）、40 Rounded、无AndroidX/Compose/Gradle、零权限；icons37、OCR AAR/ZXing校验通过；`git diff --check`通过。
+- AI纯测试覆盖：说明文字+```json围栏定位、JSON字符串与数字混用、NFKC/trim、未知额外键ignored、每份值×servings、`toEntry`快照、逐行多重原因（缺日期/错日期、餐次、空food、servings范围、kcal/macro/sodium非法或缺失）、NOT_OBJECT、编辑重验/修正、空白不默认、expected_kcal包含可解析拒绝行且不阻断、重复提示与编辑后刷新、信封错误/严格JSON（尾逗号/单引号拒绝）、中英文Prompt和上下文开关。
+
+### 最终APK实际流程（Android17模拟器）
+
+1. Settings滚动至Language与About之间，可见「AI intake import · Experimental」及三个入口；Prompt弹窗三个开关初始状态：Current date开、Built-in reference foods开、Custom foods关；点Custom foods开、Built-in关后状态/高亮立即更新。点Copy prompt后，点Import from clipboard得到「No parseable JSON object found…」而非「clipboard has no text」，说明Prompt确实进入系统剪贴板且剪贴板入口读同一文本；空/非JSON错误不写数据。截图`v07_settings_ai.png`、`v07_prompt_toggled.png`、`v07_clipboard_prompt_error.png`。
+2. SAF「Import AI JSON / TXT file」选择含2合法+1缺sodium的混合草稿：hero `2 ready to import / 1 need completion`、`Source: manual-test`；合法卡显示日期/餐次、每份总数kcal、份数×份量、合计五项营养与开关；待补全卡显示`Missing required field: sodium_mg`，无批量勾选。截图`v07_ai_preview.png`、`v07_ai_preview_rejected_before.png`。
+3. 点首行开关→Import selected由2变1；Select all valid→回2。打开待补全「Complete row」：有限高度可滚动表单（日期/四餐选择/名称/份量描述/份数/每份五项营养）预填原始值，Snack高亮；初始版本表单过高导致Save在屏外不可达，已将`MdDialog`内容支持显式高度并将表单ScrollView固定520dp，Save/Cancel固定在对话框底部；填写sodium90后保存，草稿变3条合法、新行自动选中、Import selected(3)，合计250kcal/钠90mg。截图`v07_edit_dialog.png`、`v07_after_fix_preview.png`。
+4. Import selected(3)→确认弹窗`This will add 3 validated intake rows in one database transaction; any failure rolls back the whole batch.`→Import→完成弹窗`Imported 3 intake rows.`→Done。Home自动显示2026-12-25：**760 kcal、蛋白质55g、碳水66g、脂肪31g、钠770mg、3 entries**（180 + 330 + 250 kcal；钠110+570+90），证明逐条快照、份数缩放、汇总与事务落库。截图`v07_import_done_dialog.png`、`v07_home_after_import.png`。
+5. 前台`am start -a android.intent.action.SEND -t text/plain -p com.kiokunominamo.intake --es android.intent.extra.TEXT …`显示`Warning: Activity not started, intent has been delivered to currently running top-most instance`并打开新草稿，验证`onNewIntent`；`force-stop`后同一命令冷启动也进入草稿，验证冷启动share。再次分享同一信封时2条合法行均出现`Likely duplicate`角标，仍可选。截图`v07_duplicate_preview.png`。
+6. 分享`expected_kcal:"100"`、实际120kcal的单行信封：显示不阻断红色警告`Detail total 120 kcal ≠ expected energy 100 kcal`，仍显示1 ready并可选；截图`v07_mismatch_preview.png`。AndroidRuntime/SQLite错误日志无崩溃。
+7. 切到简体中文后再次分享混合草稿：Settings区块、Prompt开关、预览hero（`2 条可导入 / 1 条待补全`）、卡片（早餐/日期、kcal（合计）、五项营养（合计）、疑似重复、调整 AI 记录）全部为中文且未截断；截图`v07_settings_ai_zh.png`、`v07_ai_preview_zh.png`。
+8. 已`adb -s 192.168.1.1:9999 install -r KiokuIntake-0.7.0.apk`部署实体 **PLZ110（Android16）**：versionCode7/0.6.1→**8/0.7.0**，lastUpdateTime 2026-12-25 19:31:15，Success并保留数据。实际打开Settings滚到新AI区块，显示三入口与Version0.7.0，无崩溃日志；截图`shots/v07_plz110_ai_settings.png`。为避免改动真实摄入/剪贴板，未在PLZ110执行Prompt复制或导入（完整链路在模拟器验证）。
+
 ## v0.6.1 · 结果页动作区 + 新标实拍钠修复
 
 最终产物：**`KiokuIntake-0.6.1.apk`，51,368,883 bytes**，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；versionCode7 / versionName0.6.1；v2/v3签名、零权限。测试：shared29、domain55、OCR **386 passed**（新增6条竖排矿物回归）、i18n175/175、M3E25 files/40 Rounded、icons37/资产校验全部通过。临时OCR debug APK仅用于拿原始框，最终源码/APK不含`OcrDebugActivity`。

@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-- 版本 **v0.6.1 / versionCode 7**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
-- 范围与验收基线：[docs/PRODUCT.md](docs/PRODUCT.md)。架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。验证：[docs/VERIFICATION.md](docs/VERIFICATION.md)。OCR/条码设计：[docs/OCR.md](docs/OCR.md)。GB28050完整前后报告：[docs/OCR_BENCHMARK_GB28050.md](docs/OCR_BENCHMARK_GB28050.md)。
+- 版本 **v0.7.0 / versionCode 8**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
+- 范围与验收基线：[docs/PRODUCT.md](docs/PRODUCT.md)。架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。验证：[docs/VERIFICATION.md](docs/VERIFICATION.md)。OCR/条码设计：[docs/OCR.md](docs/OCR.md)。离线AI摄入导入：[docs/AI_IMPORT.md](docs/AI_IMPORT.md)。GB28050完整前后报告：[docs/OCR_BENCHMARK_GB28050.md](docs/OCR_BENCHMARK_GB28050.md)。
 - 强制规范在 `shared/docs/`（submodule），`docs/INTAKE_STYLE.md` 为副本。
 
 ## 常用命令
@@ -12,12 +12,12 @@
 git submodule update --init --recursive
 .\shared\tools\test_design.ps1
 .\tools\test_intake.ps1
-.\tools\test_ocr_parser.ps1            # 368 pure tests
+.\tools\test_ocr_parser.ps1            # 386 pure tests
 python tools\fetch_ocr_artifacts.py --check
 python tools\check_i18n.py
 python tools\check_m3e.py
 python tools\fetch_material_icons.py --check
-.\build.ps1                            # -> KiokuIntake-0.6.1.apk
+.\build.ps1                            # -> KiokuIntake-0.7.0.apk
 ```
 
 ## 接手注意
@@ -26,6 +26,7 @@ python tools\fetch_material_icons.py --check
 - 全局Git `core.sshCommand` 是 `wsl ssh`；本仓库覆盖为 `C:/Windows/System32/OpenSSH/ssh.exe`。SSH密钥：aliyun/github用`id_ed25519_deepseek_harness`，Termux用`id_ed25519_agent`（见`C:/Users/Meng/.ssh/config`）。GitHub大pack的SSH上传很慢；已验证可用`gh`凭据的HTTPS：`git push https://github.com/kioku-no-minamo/kioku-intake.git main:main`。HTTPS显式URL后本地`github/main`不会自动更新，`git update-ref refs/remotes/github/main <sha>`对齐（远端以`ls-remote`为准）。
 - 外观刷新：`resolveColors()`后必须`applySystemBars()`；重建时`contentHost`/`fab`样式按当前`c`/语言设，已在`render/updateChrome`处理。输入框先`setSingleLine`再minHeight；对话框的“0”可能只是hint。
 - 摄入存储为快照；`IntakeEntry.total`是计算属性。v0.6已升到schema2：`foods.sodium`、`entries.unit_sodium`，`DB_VERSION=2`，`onUpgrade`只ALTER加列并回填内置钠，不删数据；旧快照钠为0。条码仍只在Scan页展示、未持久化。
+- **AI摄入导入（v0.7.0）**：App不调用AI/没有INTERNET；外部模型JSON走剪贴板、SAF `.json/.txt`、`ACTION_SEND text/plain`（MainActivity `singleTop`+`onNewIntent`）。纯逻辑`AiImport.kt`、UI`AiImportPage.kt`；协议/字段/隐私详见`docs/AI_IMPORT.md`。修改校验必须同步`tools/IntakeTest.kt`与`tools/test_intake.ps1`（脚本现在编译L.kt/AiImport.kt）。`MdDialog`内容显式高度（AI行编辑器ScrollView 520dp）必须保留，否则Save在屏外不可达；键盘会遮住底部按钮，测试需先隐藏键盘再点击。批量入库`IntakeStore.insertEntries`单事务；无自动备份/导入历史。
 - APK、`build/`、`shots/`被gitignore；最终APK只在本机工作区。`shots/ocr_benchmark/`保留原始逐图JSON/人工真值/截图，可删可重建，不入库。
 
 ## Home/OCR/钠/拍摄（v0.6）实现要点
@@ -44,7 +45,8 @@ python tools\fetch_material_icons.py --check
 
 ## 已交付产物
 
-- **v0.6.1**：`KiokuIntake-0.6.1.apk`，**51,368,883 bytes**，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；v2/v3通过，零权限；shared29/domain55/OCR386/i18n175/M3E25/icons37/资产通过。修复结果页动作区，并修复真实新瓶照竖排钠框丢失→Sodium8mg conf78；**已安装到实体PLZ110（versionCode7，install -r保留数据，启动正常）**，详见VERIFICATION。
+- **v0.7.0**：`KiokuIntake-0.7.0.apk`，**51,413,939 bytes**，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；v2/v3通过，零权限；shared29/domain86/OCR386/i18n249/M3E27/icons37/资产通过。新增离线AI摄入导入；模拟器实测Prompt/clipboard错误路径、SAF、前台/冷启动share、2合法+1缺sodium→补全→事务导入3条、Home 760kcal/770mg、重复提示与expected_kcal警告；**已部署实体PLZ110（versionCode8，install -r保留数据，Settings新AI区块实机确认）**；详见VERIFICATION。
+- **v0.6.1**：`KiokuIntake-0.6.1.apk`，51,368,883 bytes，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；shared29/domain55/OCR386/i18n175/M3E25；修复结果页动作区与竖排钠框缺失；曾部署实体PLZ110 v7，已被v0.7.0取代。
 - **v0.6.0**：`KiokuIntake-0.6.0.apk`，51,368,883 bytes，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；shared29/domain55/OCR380/i18n175；模拟器v0.5→v0.6迁移与R005钠160验证；曾部署实体PLZ110 v6，已被v0.6.1取代。
 - **v0.5.0**：`KiokuIntake-0.5.0.apk`，51,364,787 bytes，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；相机拍摄已验证，已由v0.6界面/钠升级取代但算法沿用。
 - **v0.4.0**：`KiokuIntake-0.4.0.apk`，51,360,619 bytes，SHA-256 `8D289032DF5DD2812995DEE1E142A2B4711ED53E8F5983B25565ADA559ABA1DF`；零权限；24 Kotlin App files；GB28050 **106/106返回**，真实16张宏量 **63/64正确、0错填、1缺失**，四项全对15/16；条码检出31张。截图`shots/final04_r013_top.png`、`final04_r016_top.png`。

@@ -199,6 +199,17 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         return out
     }
 
+    /** All logged snapshots, used only for the AI import duplicate hint and local previews. */
+    fun allEntries(): List<IntakeEntry> {
+        val out = ArrayList<IntakeEntry>()
+        readableDatabase.query(
+            "entries", null, null, null, null, null, "epoch_day ASC, created_at ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(entryFromCursor(c))
+        }
+        return out
+    }
+
     fun entryById(id: Long): IntakeEntry? {
         readableDatabase.query("entries", null, "id = ?", arrayOf(id.toString()), null, null, null).use { c ->
             return if (c.moveToFirst()) entryFromCursor(c) else null
@@ -218,6 +229,28 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         )
         require(changed == 1) { "Entry does not exist" }
         return entry.id
+    }
+
+    /**
+     * Inserts a validated AI batch in one transaction. Any SQLite failure rolls back the whole
+     * batch; rows keep their explicit per-row order via monotonically increasing timestamps.
+     */
+    fun insertEntries(entries: List<IntakeEntry>): Int {
+        if (entries.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val stamp = System.currentTimeMillis()
+            entries.forEachIndexed { i, entry ->
+                val values = entryValues(entry.copy(id = 0L))
+                values.put("created_at", if (entry.createdAt != 0L) entry.createdAt else stamp + i)
+                db.insertOrThrow("entries", null, values)
+            }
+            db.setTransactionSuccessful()
+            return entries.size
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun deleteEntry(id: Long): Int =

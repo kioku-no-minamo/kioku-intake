@@ -1,10 +1,10 @@
 # Kioku Intake · 記憶の水面
 
-**Kioku Intake**（`kioku-intake`，包名 `com.kiokunominamo.intake`）是一个纯离线的每日摄入 Android App：手动记录，也可从营养标签图片识别草稿。界面使用 **Material 3 Expressive（M3E）**，与 Kioku Ledger 共用 [kioku-design](https://github.com/kioku-no-minamo/kioku-design) 设计内核。
+**Kioku Intake**（`kioku-intake`，包名 `com.kiokunominamo.intake`）是一个纯离线的每日摄入 Android App：手动记录，可从营养标签图片识别草稿，也可把外部 AI 返回的结构化饮食 JSON 经本地校验后导入。界面使用 **Material 3 Expressive（M3E）**，与 Kioku Ledger 共用 [kioku-design](https://github.com/kioku-no-minamo/kioku-design) 设计内核。
 
 > 一个极简的离线摄入日志。数据仅保留于本设备。网络权限未声明。
 
-当前版本：**v0.6.1**（versionCode 7）。
+当前版本：**v0.7.0**（versionCode 8）。
 
 ## 当前能力
 
@@ -17,6 +17,7 @@
 - **直接拍摄标签（离线）**：今日页「拍摄标签 / Take label photo」调用本机系统相机应用拍一张全分辨率 JPEG，自动回到扫描页预览并识别；结果页/失败页可「重新拍摄」，也可继续从相册选择。相机只获得应用私有缓存中单次写入授权，图片不进入公共相册、不联网、不需要声明 CAMERA 或存储权限，离开/保存/取消后清理临时文件。
 - **OCR（离线）**：拍摄或选择营养标签图片 → 本设备 RapidOCR / PaddleOCR PP-OCRv3 检测识别 → 按表列隔离、重组营养行 → 中英文营养字段解析为可编辑草稿（能量、蛋白质、碳水、脂肪、**钠 mg**）→ 确认后保存为自定义食物并继续记录摄入。每张扫描在独立短命工作进程中运行，横放标签自动转正，多表页面仅采用最左表且全部标「需确认」；自动名称只采用明确的食品名称/产品名称字段；竖排挤在一个检测框内的钠/磷/钾/镁等矿物标签会按行拆开，钠不再丢失。真实瓶照四项宏量全部正确，详见 [docs/OCR.md](docs/OCR.md)。
 - **商品条形码（离线）**：同一张图片在设备上解码 **EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128**，在结果页显示可选择的数字与格式；使用 ZXing core 3.5.3，带校验的条码格式才返回。当前只在扫描结果展示，不写入食物数据库。原瓶照条码被裁切时不会猜测。
+- **AI 摄入导入（离线 · 实验性）**：设置页提供「复制 AI 解析提示词」「从剪贴板导入」「导入 AI JSON / TXT 文件」，并接收外部 App 的 `ACTION_SEND text/plain` 分享。App 不调用 AI、不内置模型、不申请联网权限：用户把提示词交给外部模型，模型输出 `schema_version:1` 的 JSON 信封（date / meal / food / serving / servings / kcal / protein_g / carbs_g / fat_g / sodium_mg），本地逐条校验并预览。合法行默认勾选、可逐条编辑或取消；待补全行显示全部原因，可在本地表单补全后转为可导入。支持 `expected_kcal` 非阻断对账与疑似重复提示；确认后在单个 SQLite 事务写入摄入快照并回到 Home。协议、隐私与限制见 [docs/AI_IMPORT.md](docs/AI_IMPORT.md)。
 - **离线**：SQLite 本地持久化；无账号、无网络；OCR 使用内置 RapidOcrAndroidOnnx 1.3.0（ONNX Runtime + PP-OCRv3 模型），条码使用内置 ZXing。图片、识别文本与条码不离开设备。
 
 v0.1 首版范围与验收见 [docs/PRODUCT.md](docs/PRODUCT.md)。当前仍不含在线数据库、云同步、导出、统计图表与医疗建议。OCR 面向食品标签营养表与商品条码，不是通用文档扫描仪；条码仅提取，不做商品联网查询。
@@ -41,7 +42,7 @@ python tools\fetch_ocr_artifacts.py --check
 .\build.ps1
 ```
 
-默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.6.1.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖；拍摄通过系统相机 Intent，不新增依赖。
+默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.7.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖；拍摄通过系统相机 Intent，AI 导入只收文本/文件，不新增依赖或权限。
 
 Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 

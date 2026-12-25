@@ -76,7 +76,14 @@ internal class MdDialog(private val act: Activity, private val c: Colors) {
             )
         }
         contentView?.let {
-            root.addView(it, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = act.dp(Space.l) })
+            // A tall form can request its own bounded viewport (e.g. AI row editor); otherwise
+            // keep the original wrap-content sizing used by existing dialogs.
+            val requestedHeight = it.layoutParams?.height ?: WRAP
+            root.addView(
+                it,
+                LinearLayout.LayoutParams(MATCH, if (requestedHeight > 0) requestedHeight else WRAP)
+                    .apply { topMargin = act.dp(Space.l) }
+            )
         }
         val actions = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL

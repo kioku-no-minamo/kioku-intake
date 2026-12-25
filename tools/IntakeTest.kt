@@ -2,6 +2,7 @@ package com.kiokunominamo.intake
 
 import kotlin.math.abs
 import kotlin.system.exitProcess
+import java.time.LocalDate
 
 /**
  * Pure-JVM assertions for the intake domain. No Android, no Gradle:
@@ -438,6 +439,207 @@ fun main() {
         SeedFoods.byKey.size == SeedFoods.all.size && SeedFoods.byKey["rice"]?.name == "米饭" &&
             SeedFoods.byKey["bread"]?.serving == "1 片（35 g）" && SeedFoods.byKey["olive_oil"]?.serving == "1 汤匙（15 g）" &&
             SeedFoods.byKey["latte"]?.builtInKey == "latte" && SeedFoods.byKey["not_a_food"] == null
+    )
+
+    // ---- AI intake import: pure protocol, validation, editing, duplicates, prompt ----
+    val aiRaw = """
+        这是外部模型的说明，不是 JSON。
+        ```json
+        {
+          "schema_version": 1,
+          "source": "  meal photo  ",
+          "expected_kcal": "459.50",
+          "records": [
+            {
+              "date": "2026-12-25", "meal": "BREAKFAST", "food": " 燕麦拿铁 ",
+              "serving": "1杯（300ml）", "servings": "1", "kcal": 180,
+              "protein_g": "9", "carbs_g": "18", "fat_g": 7, "sodium_mg": "110",
+              "note": "extra"
+            },
+            {
+              "date": "2026-12-25", "meal": "lunch", "food": "鸡蛋",
+              "serving": "1个（50g）", "servings": "2", "kcal": "70",
+              "protein_g": "6.3", "carbs_g": "0.4", "fat_g": "4.8", "sodium_mg": "71"
+            },
+            {
+              "date": "2026-12-25", "meal": "snack", "food": "苹果",
+              "serving": "1个（180g）", "servings": "1.5", "kcal": "93",
+              "protein_g": "0.5", "carbs_g": "22", "fat_g": "0.3", "sodium_mg": "2"
+            }
+          ]
+        }
+        ```
+        文字结束
+    """.trimIndent()
+    val aiHappy = (AiImport.parse(aiRaw) as? AiParseResult.Success)?.envelope
+    check("AI: fenced/prose envelope parses", aiHappy != null)
+    check(
+        "AI: source trimmed, mixed JSON strings/numbers accepted, all rows valid",
+        aiHappy?.source == "meal photo" && aiHappy.records.size == 3 &&
+            aiHappy.validCount == 3 && aiHappy.rejectedCount == 0
+    )
+    val aiLatte = aiHappy?.records?.getOrNull(0)
+    check(
+        "AI: food/meal/date/serving normalized and unknown extras reported",
+        aiLatte?.food == "燕麦拿铁" && aiLatte.meal == Meal.BREAKFAST &&
+            aiLatte.epochDay == LocalDate.of(2026, 12, 25).toEpochDay() &&
+            aiLatte.serving == "1杯（300ml）" && aiLatte.ignored.map { it.field } == listOf("note")
+    )
+    check(
+        "AI: per-serving nutrition is retained and totals scale by servings",
+        close(aiLatte?.unit ?: Nutrition.ZERO, Nutrition(180.0, 9.0, 18.0, 7.0, 110.0)) &&
+            close(aiHappy!!.records[1].total!!, Nutrition(140.0, 12.6, 0.8, 9.6, 142.0)) &&
+            close(aiHappy.records[2].total!!, Nutrition(139.5, 0.75, 33.0, 0.45, 3.0)) &&
+            close(aiHappy.totalKcal, 459.5)
+    )
+    check("AI: expected_kcal matching uses kcal × servings", aiHappy?.expectedMismatch == false)
+    val aiEntry = aiHappy?.records?.get(1)?.toEntry()
+    check(
+        "AI: valid row converts to snapshot IntakeEntry with no linked food",
+        aiEntry != null && aiEntry.foodId == null && aiEntry.foodKey == null &&
+            aiEntry.epochDay == LocalDate.of(2026, 12, 25).toEpochDay() &&
+            aiEntry.meal == Meal.LUNCH && aiEntry.foodName == "鸡蛋" &&
+            aiEntry.serving == "1个（50g）" && aiEntry.quantity == 2.0 &&
+            close(aiEntry.total, Nutrition(140.0, 12.6, 0.8, 9.6, 142.0))
+    )
+
+    val aiBad = """
+        {"schema_version":1,"expected_kcal":500,"records":[
+          {"date":"2026-02-30","meal":"brunch","food":"","serving":"1份","servings":"0.1",
+           "kcal":"5001","protein_g":"abc","carbs_g":"-1","fat_g":"12.345","sodium_mg":null,
+           "note":"bad row"},
+          {"date":"2026-12-25","meal":"snack","food":"酸奶","serving":"1杯","servings":"1",
+           "kcal":"120","protein_g":"5","carbs_g":"7","fat_g":"5","sodium_mg":"60"},
+          {"date":"2026-12-25","meal":"dinner","food":"汤","serving":"1碗","servings":"1",
+           "kcal":"100","protein_g":"2","carbs_g":"10","fat_g":"5"},
+          42
+        ]}
+    """.trimIndent()
+    val aiMixed = (AiImport.parse(aiBad) as? AiParseResult.Success)?.envelope
+    val aiRejected = aiMixed?.records?.getOrNull(0)
+    val badFields = aiRejected?.reasons?.map { it.field }?.toSet() ?: emptySet()
+    check(
+        "AI: one bad row does not discard valid siblings",
+        aiMixed != null && aiMixed.validCount == 1 && aiMixed.rejectedCount == 3
+    )
+    check(
+        "AI: invalid row collects every bad/missing field in one pass",
+        badFields == setOf("date", "meal", "food", "servings", "kcal", "protein_g", "carbs_g", "fat_g", "sodium_mg") &&
+            aiRejected?.reasons?.firstOrNull { it.field == "meal" }?.code == AiIssueCode.UNSUPPORTED_MEAL &&
+            aiRejected?.reasons?.firstOrNull { it.field == "sodium_mg" }?.code == AiIssueCode.MISSING
+    )
+    check(
+        "AI: non-object row becomes a NOT_OBJECT rejection",
+        aiMixed?.records?.getOrNull(3)?.reasons?.singleOrNull()?.code == AiIssueCode.NOT_OBJECT
+    )
+    check(
+        "AI: rejected row keeps parseable fields for manual editing",
+        aiRejected?.kcalRaw == "5001" && aiRejected.proteinRaw == "abc" &&
+            aiRejected.servingsRaw == "0.1" && aiRejected.sodiumRaw == "" &&
+            aiRejected.kcal == null && aiRejected.quantity == null && aiRejected.unit == null
+    )
+    check(
+        "AI: expected_kcal mismatch includes parseable rejected kcal and is non-blocking",
+        aiMixed?.expectedMismatch == true && close(aiMixed.totalKcal, 220.0) &&
+            aiMixed.records[2].reasons.any { it.code == AiIssueCode.MISSING && it.field == "sodium_mg" }
+    )
+    val aiFixed = AiImport.recordFromText(
+        0,
+        mapOf(
+            "date" to "2026-12-25", "meal" to "snack", "food" to "蛋糕",
+            "serving" to "1块（80g）", "servings" to "0.5", "kcal" to "250",
+            "protein_g" to "3", "carbs_g" to "35", "fat_g" to "12", "sodium_mg" to "90"
+        )
+    )
+    check(
+        "AI: editing a rejected row can make it valid and scale totals",
+        aiFixed.valid && aiFixed.index == 0 && aiFixed.meal == Meal.SNACK &&
+            close(aiFixed.total!!, Nutrition(125.0, 1.5, 17.5, 6.0, 45.0))
+    )
+    val aiPatched = AiImport.replaceRecord(aiMixed!!, aiFixed, emptyList())
+    check(
+        "AI: replaceRecord updates the row and recount",
+        aiPatched.validCount == 2 && aiPatched.rejectedCount == 2 && aiPatched.records[0].valid
+    )
+    val aiStillBad = AiImport.recordFromText(0, mapOf("date" to "2026-12-25", "meal" to "snack"))
+    check(
+        "AI: blank editor fields are missing, not silently defaulted",
+        !aiStillBad.valid && aiStillBad.reasons.any { it.code == AiIssueCode.MISSING && it.field == "food" }
+    )
+
+    val eggExisting = IntakeEntry(
+        epochDay = LocalDate.of(2026, 12, 25).toEpochDay(),
+        meal = Meal.LUNCH,
+        foodKey = "egg",
+        foodName = "鸡蛋",
+        serving = "1个（50g）",
+        quantity = 2.0,
+        unit = Nutrition(70.0, 6.3, 0.4, 4.8, 71.0)
+    )
+    val aiExisting = AiImport.existingRecords(listOf(eggExisting))
+    val aiDup = (AiImport.parse(aiRaw, aiExisting) as? AiParseResult.Success)?.envelope
+    check(
+        "AI: suspected duplicate matches date/meal/food/servings/kcal without blocking",
+        aiDup?.records?.get(1)?.suspectedDuplicate == true &&
+            aiDup.records[0].suspectedDuplicate == false && aiDup.records[1].valid
+    )
+    val aiRenamed = AiImport.recordFromText(
+        1,
+        mapOf(
+            "date" to "2026-12-25", "meal" to "lunch", "food" to " 鸡蛋 ",
+            "serving" to "1个（50g）", "servings" to "2", "kcal" to "70",
+            "protein_g" to "6.3", "carbs_g" to "0.4", "fat_g" to "4.8", "sodium_mg" to "71"
+        ),
+        aiExisting
+    )
+    check("AI: edit revalidation refreshes duplicate hint", aiRenamed.suspectedDuplicate && aiRenamed.valid)
+
+    fun aiFailureCode(raw: String): AiParseCode? = (AiImport.parse(raw) as? AiParseResult.Failure)?.code
+    check("AI: empty input rejected", aiFailureCode("  ") == AiParseCode.EMPTY)
+    check("AI: overlong input rejected", aiFailureCode("x".repeat(AiImport.MAX_INPUT_CHARS + 1)) == AiParseCode.TOO_LARGE)
+    check("AI: prose without JSON rejected", aiFailureCode("no object here") == AiParseCode.NO_JSON)
+    check(
+        "AI: strict JSON rejects trailing comma instead of repairing syntax",
+        aiFailureCode("""{"schema_version":1,"records":[{"date":"2026-12-25",}]}""") == AiParseCode.NO_JSON
+    )
+    check(
+        "AI: strict JSON rejects single-quoted keys",
+        aiFailureCode("{'schema_version':1,'records':[]}") == AiParseCode.NO_JSON
+    )
+    check("AI: missing schema rejected", aiFailureCode("""{"records":[]}""") == AiParseCode.SCHEMA_MISSING)
+    check("AI: unsupported schema rejected", aiFailureCode("""{"schema_version":2,"records":[]}""") == AiParseCode.SCHEMA_UNSUPPORTED)
+    check("AI: non-integer schema rejected", aiFailureCode("""{"schema_version":"1","records":[]}""") == AiParseCode.SCHEMA_UNSUPPORTED)
+    check("AI: missing records rejected", aiFailureCode("""{"schema_version":1}""") == AiParseCode.RECORDS_MISSING)
+    check("AI: records object rejected", aiFailureCode("""{"schema_version":1,"records":{}}""") == AiParseCode.RECORDS_NOT_ARRAY)
+    check("AI: empty records rejected", aiFailureCode("""{"schema_version":1,"records":[]}""") == AiParseCode.RECORDS_EMPTY)
+    check(
+        "AI: plain unfenced JSON object is also located",
+        (AiImport.parse("""{"schema_version":1,"records":[{"date":"2026-12-25","meal":"snack","food":"水","serving":"1杯","servings":"1","kcal":"0","protein_g":"0","carbs_g":"0","fat_g":"0","sodium_mg":"0"}]}""") as? AiParseResult.Success)?.envelope?.validCount == 1
+    )
+
+    val zhPrompt = AiPrompt.build(
+        AiPromptContext("2026-12-25", SeedFoods.all, listOf(Food(name = "私人蛋糕", serving = "1块", unit = Nutrition(300.0, 4.0, 40.0, 15.0, 90.0))))
+    )
+    check(
+        "AI prompt zh: schema, date and built-in foods included by default; custom food omitted",
+        zhPrompt.contains("\"schema_version\": 1") && zhPrompt.contains("2026-12-25") &&
+            zhPrompt.contains("米饭") && zhPrompt.contains("sodium_mg") && !zhPrompt.contains("私人蛋糕")
+    )
+    val customPrompt = AiPrompt.build(
+        AiPromptContext("2026-12-25", SeedFoods.all, listOf(Food(name = "私人蛋糕", serving = "1块", unit = Nutrition(300.0, 4.0, 40.0, 15.0, 90.0)))),
+        AiPromptSelection(currentDate = false, builtInFoods = false, customFoods = true)
+    )
+    check(
+        "AI prompt: context toggles inject only selected local data",
+        customPrompt.contains("私人蛋糕") && !customPrompt.contains("- 米饭｜") && !customPrompt.contains("- 当前日期: 2026-12-25")
+    )
+    L.setLanguage("en")
+    val enPrompt = AiPrompt.build(AiPromptContext("2026-12-25", SeedFoods.all, emptyList()))
+    L.setLanguage("zh")
+    check(
+        "AI prompt en: follows app language and uses English field contract",
+        enPrompt.contains("[Output]") && enPrompt.contains("sodium_mg") && enPrompt.contains("Rice") &&
+            !enPrompt.contains("【输出要求】")
     )
 
     println()

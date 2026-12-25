@@ -69,7 +69,7 @@ def main() -> int:
             errors.append(f"{name}: raw Android Color constant outside role-based helper")
         if hex_color.search(code):
             errors.append(f"{name}: literal ARGB in app Kotlin")
-        if name in ("TodayPage.kt", "EditorPage.kt", "PlanPage.kt", "FoodsPage.kt", "SettingsPage.kt"):
+        if name in ("TodayPage.kt", "EditorPage.kt", "PlanPage.kt", "FoodsPage.kt", "SettingsPage.kt", "AiImportPage.kt"):
             # Each page has exactly one hero built from c.primaryContainer.
             hero_mentions = len(re.findall(r"\bc\.primaryContainer\b", code))
             if hero_mentions != 1:

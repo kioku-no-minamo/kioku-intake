@@ -27,6 +27,8 @@ if (-not (Test-Path $stdlib)) { throw "kotlin-stdlib not found: $stdlib" }
 $sources = @(
     (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\IntakeDomain.kt"),
     (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\SeedFoods.kt"),
+    (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\L.kt"),
+    (Join-Path $root "app\src\main\java\com\kiokunominamo\intake\AiImport.kt"),
     (Join-Path $root "tools\IntakeTest.kt")
 )
 foreach ($s in $sources) { if (-not (Test-Path $s)) { throw "missing source: $s" } }

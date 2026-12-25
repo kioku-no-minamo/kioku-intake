@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.0 · 2026-12-25
+
+### AI 摄入导入（参考 Kioku Ledger 的离线 AI 账单导入）
+
+- **App 不调用 AI，也不申请联网权限**：没有 AI SDK、HTTP 客户端或遥测。新增 `AiImport.kt`（纯Kotlin协议/Prompt）与 `AiImportPage.kt`（UI/入库）；外部模型只把饮食文字/描述/照片整理成 JSON，回到 App 后全部本地校验。
+- Settings 新增「AI 摄入导入 · 实验性」区块：复制解析提示词、从剪贴板导入、导入 `.json/.txt` 文件；MainActivity `singleTop` + `ACTION_SEND text/plain` 接收系统分享，`onNewIntent` 支持前台覆盖草稿，冷启动也可直接打开。四入口共用同一严格解析。
+- 提示词弹窗可勾选注入当前日期（默认）、24条内置参考食物（默认）、自定义食物（默认不注入，名称/营养可能私人）；按当前中/英文生成。只注入名称/份量/每份营养，不含历史摄入或计划。提示词写系统剪贴板供发送前检查。
+- JSON `schema_version:1`：`source`/可选`expected_kcal`/`records[]`，每行必填`date,meal,food,serving,servings,kcal,protein_g,carbs_g,fat_g,sodium_mg`；营养为每份值，合计=值×servings。复用 `IntakeRules.parseQuantity` 与自定义食物边界；营养接受 JSON string/number、最多两位小数。严格 RFC8259 parser + 围栏/前后文字/BOM宽松定位；逐行同时收集全部原因，非对象行也单独拒绝。
+- 预览：唯一hero显示 ready/completion 数；可导入默认全选，逐行开关/全选/取消，卡片显示日期餐次、每份总kcal、份数×份量、合计五项营养、疑似重复/忽略字段；待补全显示全部原因。共用有限高度可滚动编辑表单预填原始值（缺失不默认今天），保存必须通过全部校验，补全后自动选中；选择/编辑/滚动位置保留。`expected_kcal` 与所有可解析 kcal×servings 比较，差>0.01显示不阻断警告；疑似重复按日期/餐次/NFKC归一食物名/servings/kcal/份匹配已有快照，不阻断。
+- `IntakeStore.insertEntries()` 单 SQLite事务批量写入摄入快照（foodId/foodKey=null，不自动创建/修改foods），异常整批回滚；成功回Home（优先今天，否则批次首日）并弹完成条数。无自动备份/导入历史（Intake尚无备份设施）。
+
+### 验证与产物
+
+- 最终 `KiokuIntake-0.7.0.apk`：**51,413,939 bytes**，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；versionCode8 / versionName0.7.0；v2/v3签名通过，`aapt2 dump permissions`仅package行（零权限）。
+- 测试：shared29、domain **86 passed**（55 + AI31）、OCR386、i18n **249/249**、M3E **27 Kotlin files**/每页唯一hero/40 Rounded/zero manifest permissions、icons37、AAR/ZXing校验、`git diff --check`通过。
+- Android17模拟器最终APK实测：Prompt弹窗三开关（日期/内置默认开、自定义默认关）；复制Prompt后剪贴板导入被识别为文本但非JSON→正确拒绝，证明复制/剪贴板链路；SAF `.json` 文件载入2合法+1缺sodium草稿；前台`ACTION_SEND onNewIntent`与冷启动share均成功；取消勾选后计数1、全选后2；补全表单（修复初始无法滚动问题：`MdDialog`支持显式有限高度）填写sodium90后转valid并自动选中，Import selected3→确认→完成3条；Home显示 **760 kcal / 蛋白55g / 碳水66g / 脂肪31g / 钠770mg / 3 entries**；同信封再次share后2条合法行均命中「疑似重复」；expected_kcal 100 vs 120显示不阻断警告。截图`shots/v07_*.png`。
+- 简体中文界面实测Settings区块/Prompt/预览卡片完整；已部署实体PLZ110 Android16（install -r成功，versionCode8/0.7.0，保留数据），实机打开Settings显示AI导入区块；截图`shots/v07_settings_ai_zh.png`、`shots/v07_plz110_ai_settings.png`。
+- 详细协议/隐私/限制见 [docs/AI_IMPORT.md](docs/AI_IMPORT.md)。
+
 ## v0.6.1 · 2026-12-25
 
 ### 扫描结果页动作区

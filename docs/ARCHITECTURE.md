@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.6.0`，versionCode 6。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.7.0`，versionCode 8。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -17,15 +17,17 @@
 | `SeedFoods.kt` | 24 个内置食物的稳定 key、中文 fallback 与每份参考营养值 |
 | `L.kt` | 中 / 英文运行时文案与内置食物本地化；`COPY_STYLE` 约束 |
 | `IntakeStore.kt` | `SQLiteOpenHelper` 持久化、自定义食物 CRUD、摄入 upsert、计划、`IntakeSettings` |
+| `AiImport.kt` | 纯Kotlin AI摄入协议：严格JSON、宽松信封、逐字段校验/编辑重验、对账/重复、双语Prompt builder |
+| `AiImportPage.kt` | Settings AI区块、Prompt上下文弹窗、AI草稿预览/选择/编辑/补全/确认与事务入库 |
 | `AppTheme.kt` | 共享 `ThemeResolver` 的 Android 桥；API 31+ 读取 system Dynamic Color |
 | `Motion.kt`、`SpringValue.kt` | 从 Ledger 适配的薄 Android 动效层；曲线/token 全部来自 `shared` |
 | `UiKit.kt` | `txt`（TypeRole）、字体回退链、形状/ripple/corner helpers、`BarView`、`ToggleView`、M3E 按钮 / chip / connected group / section header / full-round field |
-| `MainActivity.kt` | 单 Activity 宿主、屏幕状态、外观刷新、底部导航、FAB、页面弹簧入场、系统栏 insets |
+| `MainActivity.kt` | 单 Activity 宿主、屏幕状态、外观刷新、底部导航、FAB、页面弹簧入场、系统栏 insets、AI分享/文件Intent |
 | `TodayPage.kt` | Home品牌大标题+副标题、tonal日期切换、能量hero、三项计划进度+钠总量、四餐分组与记录行 |
 | `EditorPage.kt` | 新建/编辑摄入：餐次、可搜索食物列表、已选食物详情、份量步进/输入、实时 hero、保存/删除 |
 | `FoodsPage.kt` | 食物总数 hero、自定义食物列表（编辑/删除）、内置食物只读列表 |
 | `PlanPage.kt` | 每日能量 hero、三大营养素目标、计划编辑与就地校验 |
-| `SettingsPage.kt` | 当前外观 hero、7 个主题、颜色模式、Dynamic Color、AMOLED、语言、关于 |
+| `SettingsPage.kt` | 当前外观 hero、7 个主题、颜色模式、Dynamic Color、AMOLED、语言、AI摄入导入、关于 |
 | `Dialogs.kt` | M3E `MdDialog`、通用错误映射、自定义食物表单、删除确认 |
 | `OcrEngine.kt` | 图片解码/EXIF/额外旋转、灰度+自动对比度、7MP/12MP/3.6MP栅格预算、RapidOCR ONNX识别与文字框提取 |
 | `OcrWorker.kt` | 私有`:ocr` ContentProvider与阻塞客户端；每轮识别后回收进程；方向/备用栅格重试编排 |
@@ -37,6 +39,14 @@
 | `CaptureFileProvider.kt` | 私有缓存JPEG的受限ContentProvider；相机单次写授权、路径校验、OpenableColumns |
 | `OcrParser.kt` | 纯 Kotlin 营养标签解析为保守的 `OcrDraft`（含钠mg），不依赖 Android |
 | `ScanPage.kt` | OCR三态页面、原图（旋转后正向）预览、通知卡、商品条码卡、可编辑草稿、识别原文 |
+
+## 离线 AI 摄入导入（v0.7.0）
+
+- App不内置/调用AI：`Settings → AI摄入导入`只提供Prompt复制、剪贴板/SAF文件导入及`ACTION_SEND text/plain`接收；无AI SDK、无HTTP客户端、无新权限。Manifest仅增加`launchMode=singleTop`与`SEND text/plain` intent-filter，仍无`INTERNET`。`MainActivity.onNewIntent`复用同一`AiImportPage.startFromText`，分享文本不写日志。
+- `AiImport.parse`：先宽松定位JSON对象（整段/代码围栏/配对花括号/BOM），再用手写RFC8259严格parser；`schema_version`必须是整数1；`records`非空。逐行同时收集`MISSING/INVALID/UNSUPPORTED_MEAL/NOT_OBJECT`；数值通过`IntakeRules.validateCustomFood`单字段探测与`parseQuantity`校验，与原手动规则一致。未知键只进`ignored`。
+- `AiRecord`保留原始文本与已解析类型值，合法行`toEntry()`成`IntakeEntry`快照（foodId/foodKey=null）。`recordFromText`编辑重验；`expected_kcal`合计含可解析的拒绝行、差>0.01仅警告；重复按日期/餐次/NFKC归一食物名/servings/kcal/份与`store.allEntries`匹配。
+- `AiImportPage`：Prompt弹窗三上下文开关；唯一hero计数；可导入默认all selected、逐行ToggleView/全选/清空；待补全逐条原因与同一编辑表单；`MdDialog`支持内容显式高度，使10字段编辑表单在固定高度ScrollView内可滚动、Save/Cancel固定。确认后`IntakeStore.insertEntries`在单事务逐条插入，失败回滚；成功清草稿回Home（优先今天，否则首日）并弹条数。无自动备份/导入历史；session仅Activity内存。
+- `AiPrompt`按`L.lang`生成中/英文提示词，只注入用户选的当前日期、24条内置参考与可选自定义食物名称/每份营养；枚举食物营养为估算，提示词禁止编造日期/餐次并要求不确定填null。完整协议与隐私边界见 [AI_IMPORT.md](AI_IMPORT.md)。
 
 ## 数据模型与 SQLite（schema 2）
 

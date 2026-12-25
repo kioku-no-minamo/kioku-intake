@@ -36,7 +36,7 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN }
+internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN, AI_IMPORT }
 
 internal sealed class ScanStatus {
     data object Idle : ScanStatus()
@@ -73,6 +73,8 @@ class MainActivity : Activity() {
     internal var editorSelectingFood: Boolean = true
     internal var editorQuery: String = ""
     internal var editorQuantity: String = "1"
+
+    internal var aiImportSession: AiImportSession? = null
 
     internal var scanImage: Bitmap? = null
     internal var scanStatus: ScanStatus = ScanStatus.Idle
@@ -162,8 +164,27 @@ class MainActivity : Activity() {
             }
             insets
         }
-        render(false)
+        if (!handleAiShareIntent(intent)) render(false)
         root.post { root.requestApplyInsets() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAiShareIntent(intent)
+    }
+
+    /** Consume ACTION_SEND text without logging it; the same strict parser is used for all sources. */
+    private fun handleAiShareIntent(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_SEND) return false
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("text/")) return false
+        scanGeneration++
+        cleanupCaptureFiles()
+        @Suppress("DEPRECATION")
+        val raw = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
+        AiImportPage.startFromText(this, raw, "share")
+        return true
     }
 
     override fun onDestroy() {
@@ -235,6 +256,7 @@ class MainActivity : Activity() {
             Screen.FOODS -> buildFoodsPage()
             Screen.SETTINGS -> buildSettingsPage()
             Screen.SCAN -> buildScanPage()
+            Screen.AI_IMPORT -> buildAiImportPage()
         }
         page.setBackgroundColor(c.surface)
         contentHost.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -265,7 +287,7 @@ class MainActivity : Activity() {
 
     private fun updateChrome() {
         nav.removeAllViews()
-        val showNav = screen != Screen.EDITOR && screen != Screen.SCAN
+        val showNav = screen != Screen.EDITOR && screen != Screen.SCAN && screen != Screen.AI_IMPORT
         nav.visibility = if (showNav) View.VISIBLE else View.GONE
         nav.setBackgroundColor(c.surfaceContainer)
         nav.setPadding(0, 0, 0, navInset)
@@ -407,6 +429,24 @@ class MainActivity : Activity() {
         render(true)
     }
 
+    internal fun startAiFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "text/*")
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_AI_FILE)
+        } catch (e: Exception) {
+            toast(L.t("ai_file_read_fail"))
+        }
+    }
+
     /** Launch the system document picker; no storage or camera permission is requested. */
     internal fun startOcrPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -489,6 +529,8 @@ class MainActivity : Activity() {
             } else {
                 cleanupCaptureFiles()
             }
+        } else if (requestCode == REQUEST_AI_FILE && resultCode == RESULT_OK) {
+            data?.data?.let { AiImportPage.importFromUri(this, it) }
         }
     }
 
@@ -580,6 +622,9 @@ class MainActivity : Activity() {
             Screen.SCAN -> {
                 leaveOcr()
             }
+            Screen.AI_IMPORT -> {
+                leaveAiImport()
+            }
             else -> {
                 screen = Screen.TODAY
                 render(true)
@@ -601,6 +646,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_OCR_IMAGE = 4201
         const val REQUEST_OCR_CAMERA = 4202
+        const val REQUEST_AI_FILE = 4203
         const val KEY_CAPTURE_FILE = "ocr_capture_file"
     }
 }
