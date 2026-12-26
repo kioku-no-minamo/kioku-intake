@@ -112,10 +112,22 @@ data class IntakeEntry(
     val serving: String,
     val quantity: Double,
     val unit: Nutrition,
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    /** Optional per-intake note, kept in the snapshot. */
+    val note: String = "",
+    /** Optional local wall-clock eating time, minutes since midnight (0..1439). */
+    val eatenMinute: Int? = null,
+    /** True when nutrition is a restaurant/meal estimate rather than a transcribed label. */
+    val estimated: Boolean = false,
+    /** False when sodium was not estimated/known; sodium then contributes nothing to totals. */
+    val sodiumKnown: Boolean = true
 ) {
     /** [unit] scaled by [quantity]; copies with new values recompute it. */
     val total: Nutrition = unit.scaled(quantity)
+
+    /** Total used for daily sums: unknown sodium is excluded instead of being added as zero. */
+    val summaryTotal: Nutrition
+        get() = if (sodiumKnown) total else total.copy(sodiumMg = 0.0)
 }
 
 /**
@@ -241,7 +253,9 @@ enum class IntakeError {
     BODY_WEIGHT_FORMAT,
     BODY_WEIGHT_OUT_OF_RANGE,
     BODY_WATER_FORMAT,
-    BODY_WATER_OUT_OF_RANGE
+    BODY_WATER_OUT_OF_RANGE,
+    NOTE_TOO_LONG,
+    TIME_FORMAT
 }
 
 /** Outcome of validating user-entered text: a typed value or a stable error code. */
@@ -308,9 +322,11 @@ object IntakeRules {
     const val BODY_WEIGHT_MAX = 300.0
     const val BODY_WATER_MIN = 1.0
     const val BODY_WATER_MAX = 10_000.0
+    const val NOTE_MAX_CHARS = 280
 
     private val DECIMAL_PATTERN = Regex("""^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$""")
     private val INTEGER_PATTERN = Regex("""^[+-]?[0-9]+$""")
+    private val TIME_PATTERN = Regex("""^([01]?[0-9]|2[0-3]):([0-5][0-9])$""")
 
     /**
      * Parses a trimmed ASCII decimal (full-width digits and separators are normalized)
@@ -326,6 +342,32 @@ object IntakeRules {
             return IntakeResult.Invalid(IntakeError.QUANTITY_OUT_OF_RANGE)
         }
         return IntakeResult.Valid(value)
+    }
+
+    /** Optional note: trimmed, blank allowed; longer than [NOTE_MAX_CHARS] is rejected. */
+    fun validateNote(text: String): IntakeResult<String> {
+        val clean = text.trim()
+        if (clean.length > NOTE_MAX_CHARS) return IntakeResult.Invalid(IntakeError.NOTE_TOO_LONG)
+        return IntakeResult.Valid(clean)
+    }
+
+    /**
+     * Optional 24-hour time "HH:mm" stored as minutes since midnight.
+     * Blank means "no eating time recorded"; it is never inferred from createdAt or meal.
+     */
+    fun parseEatenMinute(text: String): IntakeResult<Int?> {
+        val clean = text.trim().replace('：', ':')
+        if (clean.isEmpty()) return IntakeResult.Valid(null)
+        val match = TIME_PATTERN.matchEntire(clean)
+            ?: return IntakeResult.Invalid(IntakeError.TIME_FORMAT)
+        val hour = match.groupValues[1].toIntOrNull() ?: return IntakeResult.Invalid(IntakeError.TIME_FORMAT)
+        val minute = match.groupValues[2].toIntOrNull() ?: return IntakeResult.Invalid(IntakeError.TIME_FORMAT)
+        return IntakeResult.Valid(hour * 60 + minute)
+    }
+
+    fun formatEatenMinute(minute: Int): String {
+        val safe = minute.coerceIn(0, 23 * 60 + 59)
+        return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
     }
 
     private val SERVING_AMOUNT_REGEX = Regex(
@@ -635,12 +677,12 @@ object IntakeMath {
         var fatG = 0.0
         var sodiumMg = 0.0
         for (entry in entries) {
-            val total = entry.total
+            val total = entry.summaryTotal
             kcal += total.kcal
             proteinG += total.proteinG
             carbsG += total.carbsG
             fatG += total.fatG
-            sodiumMg += total.sodiumMg
+            if (entry.sodiumKnown) sodiumMg += total.sodiumMg
         }
         return Nutrition(kcal, proteinG, carbsG, fatG, sodiumMg)
     }
@@ -653,10 +695,13 @@ object IntakeMath {
         val totals = LinkedHashMap<Meal, Nutrition>()
         for (meal in Meal.entries) totals[meal] = Nutrition.ZERO
         for (entry in entries) {
-            totals[entry.meal] = totals.getValue(entry.meal) + entry.total
+            totals[entry.meal] = totals.getValue(entry.meal) + entry.summaryTotal
         }
         return totals
     }
+
+    /** Number of entries whose sodium is unknown; these are excluded rather than counted as 0. */
+    fun unknownSodiumCount(entries: Iterable<IntakeEntry>): Int = entries.count { !it.sodiumKnown }
 
     /** Target minus total per field; negative values mean the total exceeds the target. */
     fun remaining(target: Nutrition, total: Nutrition): Nutrition = target - total

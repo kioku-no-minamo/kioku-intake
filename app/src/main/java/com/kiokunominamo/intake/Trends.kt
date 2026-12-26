@@ -23,7 +23,8 @@ data class TrendSummary(
     val loggedDays: Int,
     val total: Nutrition,
     val averageKcal: Double,
-    val sodiumAverageMg: Double?
+    val sodiumAverageMg: Double?,
+    val sodiumLoggedDays: Int = 0
 ) {
     val macroShares: MacroShares get() = TrendMath.macroShares(total)
 }
@@ -53,13 +54,15 @@ object TrendMath {
         }
         val total = IntakeMath.summarize(entries.filter { it.epochDay in start..todayEpochDay })
         val loggedDays = points.count { it.logged }
+        val sodiumLoggedDays = byDay.values.count { rows -> rows.any { it.sodiumKnown } }
         return TrendSummary(
             days = span,
             points = points,
             loggedDays = loggedDays,
             total = total,
             averageKcal = if (loggedDays > 0) total.kcal / loggedDays else 0.0,
-            sodiumAverageMg = if (loggedDays > 0) total.sodiumMg / loggedDays else null
+            sodiumAverageMg = if (sodiumLoggedDays > 0) total.sodiumMg / sodiumLoggedDays else null,
+            sodiumLoggedDays = sodiumLoggedDays
         )
     }
 

@@ -78,7 +78,8 @@ internal object BackupCodec {
             sb.append("\"quantity\":${num(e.quantity)},\"unit_kcal\":${num(e.unit.kcal)},")
             sb.append("\"unit_protein\":${num(e.unit.proteinG)},\"unit_carbs\":${num(e.unit.carbsG)},")
             sb.append("\"unit_fat\":${num(e.unit.fatG)},\"unit_sodium\":${num(e.unit.sodiumMg)},")
-            sb.append("\"created_at\":${e.createdAt}}")
+            sb.append("\"created_at\":${e.createdAt},\"note\":${q(e.note)},")
+            sb.append("\"eaten_minute\":${e.eatenMinute ?: "null"},\"estimated\":${e.estimated},\"sodium_known\":${e.sodiumKnown}}")
         }
         sb.append("],\"templates\":[")
         payload.templates.forEachIndexed { i, tp ->
@@ -268,7 +269,16 @@ internal object BackupCodec {
                         n.sodiumMg !in 0.0..IntakeRules.FOOD_SODIUM_MAX
                     ) bad()
                 },
-                createdAt = long(e["created_at"])
+                createdAt = long(e["created_at"]),
+                note = optStr(e["note"])?.trim().orEmpty().also {
+                    if (it.length > IntakeRules.NOTE_MAX_CHARS) bad()
+                },
+                eatenMinute = optLong(e["eaten_minute"])?.let { v ->
+                    if (v < 0 || v > 23 * 60 + 59) bad()
+                    v.toInt()
+                },
+                estimated = bool(e["estimated"], false),
+                sodiumKnown = bool(e["sodium_known"], true)
             )
         }
         val templates = optArr(root["templates"]).map { rawTemplate ->
@@ -333,7 +343,7 @@ internal object BackupCodec {
     fun encodeCsv(entries: List<IntakeEntry>): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("record_type,date,meal,food,serving,quantity,kcal,protein_g,carbs_g,fat_g,sodium_mg,created_at,entries\r\n")
+        sb.append("record_type,date,meal,food,serving,quantity,kcal,protein_g,carbs_g,fat_g,sodium_mg,created_at,entries,eaten_time,note,estimated,sodium_known\r\n")
         val sorted = entries.sortedWith(
             compareBy<IntakeEntry> { it.epochDay }.thenBy { it.createdAt }.thenBy { it.id }
         )
@@ -345,7 +355,9 @@ internal object BackupCodec {
                     listOf(
                         "daily", date, "", "", "", "",
                         num(total.kcal), num(total.proteinG), num(total.carbsG),
-                        num(total.fatG), num(total.sodiumMg), "", rows.size.toString()
+                        num(total.fatG), num(total.sodiumMg), "", rows.size.toString(),
+                        "", "", if (rows.any { it.estimated }) "1" else "0",
+                        if (rows.all { it.sodiumKnown }) "1" else "0"
                     )
                 )
             )
@@ -356,7 +368,9 @@ internal object BackupCodec {
                         listOf(
                             "entry", date, e.meal.key, e.foodName, e.serving,
                             num(e.quantity), num(t.kcal), num(t.proteinG), num(t.carbsG),
-                            num(t.fatG), num(t.sodiumMg), e.createdAt.toString(), ""
+                            num(t.fatG), num(t.sodiumMg), e.createdAt.toString(), "",
+                            e.eatenMinute?.let { IntakeRules.formatEatenMinute(it) }.orEmpty(),
+                            e.note, if (e.estimated) "1" else "0", if (e.sodiumKnown) "1" else "0"
                         )
                     )
                 )

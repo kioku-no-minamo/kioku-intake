@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.10.0 · 2026-12-27
+
+### 食物库解耦：one-off 手动录入 + 快照权威
+
+- **New Intake 不再强制从食物库选择**。食物选择页顶部新增「手动录入未收录食物 / Enter a food not in library」：填写名称、份量描述、每份 kcal/蛋白/碳水/脂肪，钠可留空为未知；生成一条 `foodId=null` 的摄入快照，不污染食物库。未加入库的记录在编辑器显示「仅本条记录，未链接食物库」。
+- 编辑器新增「改食物信息 / Edit food details」：可修改本条记录的名称、份量、每份营养和钠；**只改本条快照，不改 library**。原有「Change food」仍可切换到 library 食物。
+- 可选择「保存并加入食物库 / Save & add to library」：将当前快照另存为自定义食物并建立 `foodId` 关联；未知钠需先填写钠才能存库（明确提示，不把未知写成 0）。
+- 修复快照编辑漂移：`openEditIntake` 现在始终用 `entry.foodName/foodServing/unit/quantity` 初始化，不再用当前 `store.foodById` 覆盖；修改库中食物后旧记录显示与编辑都保持原值。实测库中 `OutsideNoodles` 从 650 改为 999 kcal 后，旧记录首页仍 650、打开编辑仍 650。
+- 数据模型早已支持无 library 的快照条目（AI导入、模板整份）；本轮补齐手动 UI 与编辑语义。library 现在定位为快速选择/复用/条码/单位/模板的参考目录。
+
+### 可选备注、进食时间与未知钠语义
+
+- SQLite **schema 4→5**：`entries` 新增 `note TEXT NOT NULL DEFAULT ''`、`eaten_minute INTEGER`、`estimated INTEGER NOT NULL DEFAULT 0`、`sodium_known INTEGER NOT NULL DEFAULT 1`；旧条目默认空备注、无时间、非估算、钠已知，数据无损。
+- **备注 note**：编辑器「更多信息」内可选，trim 后最多 280 字符；快照保存。Home 记录行在非空时单行截断显示。外食估算 assumptions 由 AI 写入 note。
+- **进食时间**：可选 `HH:mm`（24小时制）→ `eatenMinute` 存储（0–1439 分钟，不再受时区/DST 影响）；与 `createdAt`（记录写入时间）明确分离。空值合法；非法格式就地报错。Home 仅在非空时显示时间；AI 仅当用户明确给出时间才填。
+- **未知钠**：one-off/AI v2 可留空；保存 `sodium_known=false`（`unit_sodium=0` 仅作占位），`IntakeEntry.summaryTotal`/`IntakeMath.summarize`/`totalsByMeal` 跳过未知钠，不再冒充 0。Home 显示「钠未知，未计入总量」/总计提示；Trends 钠均值按「有已知钠记录的天」计算并显示未知条数。钠已知为真实 0 时仍正常计入。
+- `copyPreviousMeal` 保留营养与估算/钠标记，但不复制上一天的 note 与 eaten time，避免把「没喝完汤」「12:30」错误带到今天。
+- JSON 备份/恢复新增 `note`、`eaten_minute`、`estimated`、`sodium_known`；旧 v0.9 备份缺省为 `""/null/false/true`。CSV 追加 `eaten_time,note,estimated,sodium_known` 四列，daily 行也标记周期含估算/含未知钠。
+
+### AI 外食/堂食估算（schema_version 2）
+
+- 提示词弹窗新增模式：**标签/包装提取**（仍为 schema_version 1，严格抄录，缺值/null，不再允许估算）与 **外食/堂食估算**（schema_version 2）。
+- 估算 Prompt 明确：按实际吃下的份量、`serving` 含估算克数、通常 `servings=1`；混合菜没配方就估整份、不虚拆原料；计入烹调油/酱汁/饮料；能量与4/4/9宏量尽量自洽；无法可靠估算填 null；`expected_kcal` 留 null；`estimated=true`；`confidence=low|medium|high`；`note` 写假设（≤280）；`time` 仅在明确给出时填；`sodium_mg` 可 null。
+- 本地解析同时接受 v1/v2，v2 新字段：可选 `sodium_mg`、`estimated`（缺省 true）、`confidence`、`note`、`time`；非法 confidence/time/超长 note 逐字段拒绝；v1 行为保持并要求 sodium。未知钠在预览显示 `Sodium unknown`；估算卡显示「估算 · 置信度」，note/time 同步展示；低置信估算行默认不勾选，需用户主动勾选。导入确认额外提示估算行数。
+- 行编辑表单新增 note、time、confidence、v2 可选钠提示；`recordFromText` 接收 schema 版本并保留估算/时间/备注；预览可编辑后再导入。
+- `toEntry` 将 `estimated/note/eatenMinute/sodiumKnown` 写入快照。实测 v2 餐厅牛肉面（sodium null、medium、18:40、note）导入：Home 2,178 kcal，记录显示「估算」胶囊、18:40、估算假设、钠未知提示，钠总量排除该条。
+
+### 验证 / 产物
+
+- 最终 `KiokuIntake-0.10.0.apk`：**51,541,643 bytes**，SHA-256 `74773E003561A0E4B766B7A5709AE8B72618F69897BB4FD9011863EE09BCDAF0`；versionCode **12**；v2/v3通过；零权限/无 INTERNET。
+- 检查：shared29；domain **119 passed**（新增 note/time 校验、未知钠汇总、趋势分母、AI v2、备份 metadata/旧备份兼容、CSV metadata）；OCR558；i18n **467/467**；M3E35/50 Rounded；icons47。
+- Android17模拟器实测：schema4→5保留748kcal/钠上限/模板/体重；one-off「OutsideNoodles」650kcal（sodium未知、note、12:30）→Home显示未知钠提示→改信息补900mg→保存并加入库（Foods 24+2 custom）→库中改999kcal→首页/编辑仍650；AI v2导入→估算胶囊/时间/备注/未知钠→备份导出6815B（含全部新字段/模板/body logs）→恢复6 entries/26 foods后元数据仍在。
+- **PLZ110**：`install -r`成功 `versionCode11/0.9.0→12/0.10.0`（lastUpdateTime 2026-12-27 00:03:07）。安装后设备进入锁屏并显示密码输入，未解锁/未尝试绕过；因此本轮实体机仅确认安装与版本，未在真机做UI或读取旧数据核验；schema5迁移与前日数据保留已在同代码模拟器实测。
+
+### 仍未纳入
+
+Ledger 双向 Intent、Widget/QS、本地提醒、按星期计划、可选纤维/糖/饱和脂肪；见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
 ## v0.9.0 · 2026-12-26
 
 ### 组合餐 / 食谱模板

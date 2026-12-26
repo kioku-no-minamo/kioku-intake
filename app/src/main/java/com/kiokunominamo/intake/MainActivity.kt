@@ -73,6 +73,12 @@ class MainActivity : Activity() {
     internal var editorSelectingFood: Boolean = true
     internal var editorQuery: String = ""
     internal var editorQuantity: String = "1"
+    /** Library link kept only for provenance; never used to reload snapshot values. */
+    internal var editorSourceFoodId: Long? = null
+    internal var editorSodiumKnown: Boolean = true
+    internal var editorNote: String = ""
+    internal var editorEatenMinute: String = ""
+    internal var editorEstimated: Boolean = false
 
     internal var aiImportSession: AiImportSession? = null
     internal var trendRangeDays: Int = 7
@@ -405,6 +411,11 @@ class MainActivity : Activity() {
         editorSelectingFood = true
         editorQuery = ""
         editorQuantity = "1"
+        editorSourceFoodId = null
+        editorSodiumKnown = true
+        editorNote = ""
+        editorEatenMinute = ""
+        editorEstimated = false
         screen = Screen.EDITOR
         render(true)
     }
@@ -413,13 +424,14 @@ class MainActivity : Activity() {
         val entry = store.entryById(id) ?: return
         editorEntryId = entry.id
         editorMeal = entry.meal
-        editorFood = store.foodById(entry.foodId ?: -1L) ?: Food(
-            id = entry.foodId ?: 0L,
-            builtInKey = entry.foodKey,
-            name = entry.foodName,
-            serving = entry.serving,
-            unit = entry.unit
-        )
+        // Snapshot is authoritative. A library edit must never rewrite an old record when it
+        // is opened here; foodId stays only as a provenance/reuse link.
+        editorFood = Food(id = 0L, builtInKey = entry.foodKey, name = entry.foodName, serving = entry.serving, unit = entry.unit)
+        editorSourceFoodId = entry.foodId
+        editorSodiumKnown = entry.sodiumKnown
+        editorNote = entry.note
+        editorEatenMinute = entry.eatenMinute?.let { IntakeRules.formatEatenMinute(it) }.orEmpty()
+        editorEstimated = entry.estimated
         editorSelectingFood = false
         editorQuery = ""
         editorQuantity = formatQuantity(entry.quantity)
@@ -440,6 +452,11 @@ class MainActivity : Activity() {
         editorEntryId = null
         editorMeal = defaultMealForNow()
         editorFood = food
+        editorSourceFoodId = food.id.takeIf { it > 0L }
+        editorSodiumKnown = true
+        editorNote = ""
+        editorEatenMinute = ""
+        editorEstimated = false
         editorSelectingFood = false
         editorQuery = ""
         editorQuantity = "1"

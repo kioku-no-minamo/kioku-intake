@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.9.0`，versionCode 11。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.10.0`，versionCode 12。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -50,20 +50,23 @@
 
 ## 离线 AI 摄入导入（v0.7.0）
 
+**v0.10 扩展**：Prompt 模式新增 `ESTIMATE`（外食/堂食，输出 schema_version 2）与既有 `LABEL`（schema_version 1，严格抄录）；`AiImport.parse` 接受1/2。v2可选`sodium_mg`（absent/null → `sodiumKnown=false`）、`estimated`（v2缺省true）、`confidence`（low/medium/high）、`note`（≤280）、`time`（HH:mm→eatenMinute）；非法metadata逐字段进reasons。`recordFromText`新增schemaVersion参数并保留metadata。低置信估算行在预览默认不勾选；valid卡片展示估算/置信度/时间/备注/未知钠；`toEntry`把metadata写入快照。v1字段/语义保持不变。
+
 - App不内置/调用AI：`Settings → AI摄入导入`只提供Prompt复制、剪贴板/SAF文件导入及`ACTION_SEND text/plain`接收；无AI SDK、无HTTP客户端、无新权限。Manifest仅增加`launchMode=singleTop`与`SEND text/plain` intent-filter，仍无`INTERNET`。`MainActivity.onNewIntent`复用同一`AiImportPage.startFromText`，分享文本不写日志。
 - `AiImport.parse`：先宽松定位JSON对象（整段/代码围栏/配对花括号/BOM），再用手写RFC8259严格parser；`schema_version`必须是整数1；`records`非空。逐行同时收集`MISSING/INVALID/UNSUPPORTED_MEAL/NOT_OBJECT`；数值通过`IntakeRules.validateCustomFood`单字段探测与`parseQuantity`校验，与原手动规则一致。未知键只进`ignored`。
 - `AiRecord`保留原始文本与已解析类型值，合法行`toEntry()`成`IntakeEntry`快照（foodId/foodKey=null）。`recordFromText`编辑重验；`expected_kcal`合计含可解析的拒绝行、差>0.01仅警告；重复按日期/餐次/NFKC归一食物名/servings/kcal/份与`store.allEntries`匹配。
 - `AiImportPage`：Prompt弹窗三上下文开关；唯一hero计数；可导入默认all selected、逐行ToggleView/全选/清空；待补全逐条原因与同一编辑表单；`MdDialog`支持内容显式高度，使10字段编辑表单在固定高度ScrollView内可滚动、Save/Cancel固定。确认后`IntakeStore.insertEntries`在单事务逐条插入，失败回滚；成功清草稿回Home（优先今天，否则首日）并弹条数。无自动备份/导入历史；session仅Activity内存。
 - `AiPrompt`按`L.lang`生成中/英文提示词，只注入用户选的当前日期、24条内置参考与可选自定义食物名称/每份营养；枚举食物营养为估算，提示词禁止编造日期/餐次并要求不确定填null。完整协议与隐私边界见 [AI_IMPORT.md](AI_IMPORT.md)。
 
-## 数据模型与 SQLite（schema 4）
+## 数据模型与 SQLite（schema 5）
 
 `kioku-intake.db`：
 
 - `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat, sodium, archived)`：v0.8新增`archived`；自定义食物删除变为软归档（`archived=1`），`foods()`默认过滤但历史/备份保留。
 - `food_barcodes(id, food_id, code UNIQUE, format, created_at)`：一食物多条码、一条码仅一个有效食物；`food_units(id, food_id, label, amount, unit, sort_order)`：常用换算单位，unit仅g/ml。
 - `entries(..., unit_fat, unit_sodium, created_at)`：v0.6新增 `unit_sodium` mg快照。`Nutrition` 新增 `sodiumMg:Double=0`，`scaled/plus/minus/summarize/totalsByMeal/isZero` 都包含钠。`IntakeEntry.total = unit × quantity` 仍不落库。
-- `DB_VERSION=4`；`onUpgrade` 逐级纯增量迁移：v0.6加钠列并回填内置钠（旧快照钠为0），v0.8加`archived/sodium_mg`与新表，v0.9加模板与身体记录表。均不删数据；模拟器实测v0.7.1 schema2→v0.8 schema3保留134kcal/旧钠，v0.8 schema3→v0.9 schema4保留条码、常用单位、钠上限及摄入。
+- v0.10 `entries` 追加 `note`, `eaten_minute`, `estimated`, `sodium_known`（默认 `''`, NULL, 0, 1）；`IntakeEntry` 对应 `note/eatenMinute/estimated/sodiumKnown`。`summaryTotal`在未知钠时把钠置0，`summarize/totalsByMeal`使用它；`unknownSodiumCount`供Home/Trends提示。`eatenMinute`是本地 wall-clock 分钟，故意不用`createdAt`代替进食时间。
+- `DB_VERSION=5`；`onUpgrade` 逐级纯增量迁移：v0.6加钠列并回填内置钠（旧快照钠为0），v0.8加`archived/sodium_mg`与新表，v0.9加模板与身体记录表，v0.10加entries元数据列。均不删数据；模拟器实测v0.7.1 schema2→v0.8 schema3保留134kcal/旧钠，v0.8 schema3→v0.9 schema4保留条码/单位/钠上限/摄入，v0.9 schema4→v0.10 schema5保留748kcal/模板/体重。
 - `plan(id=1, kcal, protein, carbs, fat, sodium_mg)`：v0.8新增可空`sodium_mg`；`DailyPlan.sodiumLimitMg=null`沿用一般成人2,000mg参考，填写1–50000mg则Home Sodium采用个人上限。
 - `meal_templates(id, name, created_at, updated_at)` + `meal_template_items(id, template_id, food_id, quantity, sort_order)`：v0.9；模板项只存 foodId+quantity（0.01–50），实时按当前食物营养汇总；删除/编辑模板不影响已写入的摄入。
 - `body_logs(epoch_day PRIMARY KEY, weight_kg, water_ml)`：v0.9；同一天一行、两值均可空；趋势页只编辑今天、按周期查询历史。
@@ -74,7 +77,8 @@
 - 自定义食物：name 1–60、serving 1–30 字符；kcal 0–5000；每个宏量 0–1000 g；kcal/宏量最多两位小数。
 - 计划：kcal 整数 1–20000；宏量 0–2000 g，最多一位小数。
 - `deleteCustomFood(id)` 只作用于 `built_in_key IS NULL` 的自定义食物，不级联删除摄入；因此快照保留。
-- v0.8 `deleteCustomFood` 实现为自定义食物软归档；`IntakeStore.replaceAll(payload)`在单事务内替换 foods/barcodes/units/entries/plan/templates/body_logs，失败回滚。JSON备份v1为向后兼容扩展：`templates`/`body_logs`缺失时按空导入。
+- v0.8 `deleteCustomFood` 实现为自定义食物软归档；`IntakeStore.replaceAll(payload)`在单事务内替换 foods/barcodes/units/entries/plan/templates/body_logs，失败回滚。JSON备份v1为向后兼容扩展：`templates`/`body_logs`、entry metadata缺失时按空/null/false/true导入。
+- **快照权威（v0.10）**：`openEditIntake`只从`entry.*`构造编辑快照，`foodId`仅保留为来源链接；不会用当前`foodById`覆盖。`EditorPage`的「改食物信息」编辑当前快照（名称/份量/每份营养/可选钠），不写Foods；「保存并加入食物库」显式创建custom food并回写`foodId`。New Intake picker的「手动录入未收录食物」生成`foodId=null`快照。`copyPreviousMeal`清空note/eatenMinute，保留estimated/sodiumKnown。
 - 输入在领域层校验；UI 映射 `IntakeError` 为事实型本地化错误，不写入非法值。
 
 偏好单独存 `SharedPreferences("kioku-intake")`：`theme_preset`、`dynamic_color`（默认 true）、`color_mode`（默认 system）、`amoled_dark`（默认 false）、`language`（system/zh/en）。不进入摄入数据。

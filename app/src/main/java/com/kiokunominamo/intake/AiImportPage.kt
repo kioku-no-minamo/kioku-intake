@@ -43,7 +43,9 @@ internal object AiImportPage {
                     envelope = env,
                     existing = existing,
                     inputName = inputName,
-                    selected = env.records.filter { it.valid }.map { it.index }.toSet()
+                    selected = env.records.filter {
+                        it.valid && !(it.estimated && it.confidence == "low")
+                    }.map { it.index }.toSet()
                 )
                 act.screen = Screen.AI_IMPORT
                 act.render(true)
@@ -127,6 +129,28 @@ internal object AiImportPage {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        column.addView(
+            txt(L.t("ai_mode_title"), TypeRole.LabelLarge.size, c.onSurfaceVariant, heavy = true)
+        )
+        column.addView(
+            m3ConnectedButtonGroup(
+                listOf(L.t("ai_mode_label"), L.t("ai_mode_estimate")),
+                if (selection.mode == AiPromptMode.ESTIMATE) 1 else 0,
+                c
+            ) { picked ->
+                selection = selection.copy(
+                    mode = if (picked == 1) AiPromptMode.ESTIMATE else AiPromptMode.LABEL
+                )
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+        column.addView(
+            txt(L.t("ai_mode_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                topMargin = dp(Space.xs)
+                bottomMargin = dp(Space.s)
+            }
+        )
 
         fun addContextToggle(
             title: String,
@@ -273,6 +297,10 @@ private fun AiIssue.fieldLabel(): String = L.t(
         "carbs_g" -> "ai_field_carbs"
         "fat_g" -> "ai_field_fat"
         "sodium_mg" -> "ai_field_sodium"
+        "note" -> "ai_field_note"
+        "time" -> "ai_field_time"
+        "confidence" -> "ai_field_confidence"
+        "estimated" -> "ai_field_estimated"
         else -> "ai_field_record"
     }
 )
@@ -571,16 +599,49 @@ private fun MainActivity.aiValidCard(
     )
     card.addView(
         txt(
-            L.t(
+            if (r.sodiumKnown) L.t(
                 "ai_card_nutrients_format",
                 fmtGrams(total.proteinG), fmtGrams(total.carbsG), fmtGrams(total.fatG),
                 fmtGrams(total.sodiumMg)
+            ) else L.t(
+                "ai_card_nutrients_unknown_format",
+                fmtGrams(total.proteinG), fmtGrams(total.carbsG), fmtGrams(total.fatG)
             ),
             TypeRole.BodySmall.size,
             c.onSurfaceVariant
         ),
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
     )
+    if (r.estimated) {
+        val confidenceLabel = when (r.confidence) {
+            "low" -> L.t("ai_confidence_low")
+            "medium" -> L.t("ai_confidence_medium")
+            "high" -> L.t("ai_confidence_high")
+            else -> ""
+        }
+        val label = L.t("estimated_tag") +
+            if (confidenceLabel.isNotEmpty()) " · " + L.t("ai_confidence_format", confidenceLabel) else ""
+        card.addView(
+            m3StatusPill(label, withAlpha(c.onSurface, 0.10f), c.onSurfaceVariant),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.s) }
+        )
+    }
+    r.eatenMinute?.let { minute ->
+        card.addView(
+            txt(
+                L.t("eaten_time_label") + " " + IntakeRules.formatEatenMinute(minute),
+                TypeRole.BodySmall.size,
+                c.onSurfaceVariant
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+        )
+    }
+    if (r.note.isNotBlank()) {
+        card.addView(
+            txt(r.note, TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+    }
     if (r.suspectedDuplicate) {
         card.addView(
             m3StatusPill(
@@ -754,6 +815,11 @@ private fun MainActivity.openAiRowEditor(
     val carbsField = fullRoundField(c, record.carbsRaw, "0", decimal)
     val fatField = fullRoundField(c, record.fatRaw, "0", decimal)
     val sodiumField = fullRoundField(c, record.sodiumRaw, "0", decimal)
+    val noteField = fullRoundField(c, record.noteRaw, L.t("note_hint"), InputType.TYPE_CLASS_TEXT)
+    val timeField = fullRoundField(c, record.timeRaw, L.t("eaten_time_hint"), InputType.TYPE_CLASS_TEXT)
+    val confidenceField = fullRoundField(
+        c, record.confidenceRaw, "low / medium / high", InputType.TYPE_CLASS_TEXT
+    )
 
     addField("ai_date_field", dateField, first = true)
     column.addView(
@@ -778,6 +844,15 @@ private fun MainActivity.openAiRowEditor(
     addField("carbs_g", carbsField)
     addField("fat_g", fatField)
     addField("sodium_mg", sodiumField)
+    if (session.envelope.schemaVersion >= 2) {
+        column.addView(
+            txt(L.t("ai_sodium_optional_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+    }
+    addField("note_label", noteField)
+    addField("eaten_time_label", timeField)
+    addField("ai_field_confidence", confidenceField)
     val error = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
         visibility = View.GONE
         setPadding(0, dp(Space.s), 0, 0)
@@ -799,7 +874,11 @@ private fun MainActivity.openAiRowEditor(
         "protein_g" to proteinField.text.toString(),
         "carbs_g" to carbsField.text.toString(),
         "fat_g" to fatField.text.toString(),
-        "sodium_mg" to sodiumField.text.toString()
+        "sodium_mg" to sodiumField.text.toString(),
+        "note" to noteField.text.toString(),
+        "time" to timeField.text.toString(),
+        "confidence" to confidenceField.text.toString(),
+        "estimated" to record.estimated.toString()
     )
     MdDialog(this, c)
         .title(L.t("ai_row_edit"))
@@ -816,7 +895,9 @@ private fun MainActivity.openAiRowEditor(
             render(false)
         }
         .positiveGuard {
-            val candidate = AiImport.recordFromText(record.index, collect(), session.existing)
+            val candidate = AiImport.recordFromText(
+                record.index, collect(), session.existing, session.envelope.schemaVersion
+            )
             if (!candidate.valid) {
                 error.text = L.t("ai_edit_invalid") + "\n" +
                     candidate.reasons.joinToString("\n") { "• " + aiReasonText(it) }
@@ -841,7 +922,12 @@ private fun MainActivity.confirmImport(session: AiImportSession, scroll: ScrollV
     }
     MdDialog(this, c)
         .title(L.t("ai_confirm_title"))
-        .body(L.t("ai_confirm_body", chosen.size))
+        .body(
+            L.t("ai_confirm_body", chosen.size) +
+                chosen.count { it.estimated }.let { n ->
+                    if (n > 0) "\n\n" + L.t("ai_confirm_estimate_note", n) else ""
+                }
+        )
         .negative(L.t("cancel"))
         .positive(L.t("ai_import_action")) { doAiImport(session, chosen, scroll) }
         .show()

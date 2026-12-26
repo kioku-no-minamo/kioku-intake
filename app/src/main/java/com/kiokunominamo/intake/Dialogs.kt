@@ -30,6 +30,8 @@ internal fun intakeErrorText(error: IntakeError): String = when (error) {
     IntakeError.FOOD_SODIUM_FORMAT, IntakeError.FOOD_SODIUM_OUT_OF_RANGE -> L.t("error_food_sodium")
     IntakeError.FOOD_UNIT_LABEL -> L.t("error_unit_label")
     IntakeError.FOOD_UNIT_AMOUNT_FORMAT, IntakeError.FOOD_UNIT_AMOUNT_OUT_OF_RANGE -> L.t("error_unit_amount")
+    IntakeError.NOTE_TOO_LONG -> L.t("error_note_too_long")
+    IntakeError.TIME_FORMAT -> L.t("error_time_format")
     else -> L.t("error_food_macro")
 }
 
@@ -161,7 +163,7 @@ internal fun MainActivity.confirmDeleteEntry(entryId: Long) {
         .show()
 }
 
-internal fun MainActivity.customFoodForm(initial: Food?): View {
+internal fun MainActivity.customFoodForm(initial: Food?, sodiumOptional: Boolean = false): View {
     val column = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
     }
@@ -201,6 +203,12 @@ internal fun MainActivity.customFoodForm(initial: Food?): View {
     addField("carbs_g", carbsField)
     addField("fat_g", fatField)
     addField("sodium_mg", sodiumField)
+    if (sodiumOptional) {
+        column.addView(
+            txt(L.t("snapshot_sodium_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+    }
     val error = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
         visibility = View.GONE
         setPadding(0, dp(Space.s), 0, 0)

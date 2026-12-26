@@ -48,7 +48,11 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 "unit_carbs REAL NOT NULL," +
                 "unit_fat REAL NOT NULL," +
                 "unit_sodium REAL NOT NULL DEFAULT 0," +
-                "created_at INTEGER NOT NULL)"
+                "created_at INTEGER NOT NULL," +
+                "note TEXT NOT NULL DEFAULT ''," +
+                "eaten_minute INTEGER," +
+                "estimated INTEGER NOT NULL DEFAULT 0," +
+                "sodium_known INTEGER NOT NULL DEFAULT 1)"
         )
         db.execSQL("CREATE INDEX idx_entries_day ON entries(epoch_day)")
         db.execSQL(
@@ -173,6 +177,12 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                     "weight_kg REAL," +
                     "water_ml REAL)"
             )
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE entries ADD COLUMN eaten_minute INTEGER")
+            db.execSQL("ALTER TABLE entries ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE entries ADD COLUMN sodium_known INTEGER NOT NULL DEFAULT 1")
         }
     }
 
@@ -372,6 +382,10 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         put("unit_fat", e.unit.fatG)
         put("unit_sodium", e.unit.sodiumMg)
         put("created_at", e.createdAt)
+        put("note", e.note)
+        if (e.eatenMinute == null) putNull("eaten_minute") else put("eaten_minute", e.eatenMinute)
+        put("estimated", if (e.estimated) 1 else 0)
+        put("sodium_known", if (e.sodiumKnown) 1 else 0)
     }
 
     private fun entryFromCursor(c: Cursor): IntakeEntry {
@@ -393,7 +407,13 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 fatG = c.getDouble(c.getColumnIndexOrThrow("unit_fat")),
                 sodiumMg = c.getDouble(c.getColumnIndexOrThrow("unit_sodium"))
             ),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+            createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+            note = c.getString(c.getColumnIndexOrThrow("note")),
+            eatenMinute = c.getColumnIndexOrThrow("eaten_minute").let { idx ->
+                if (c.isNull(idx)) null else c.getInt(idx)
+            },
+            estimated = c.getInt(c.getColumnIndexOrThrow("estimated")) != 0,
+            sodiumKnown = c.getInt(c.getColumnIndexOrThrow("sodium_known")) != 0
         )
     }
 
@@ -808,7 +828,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "kioku-intake.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
     }
 }
 

@@ -203,7 +203,7 @@ internal fun MainActivity.buildTrendsPage(): View {
         txt(
             if (summary.sodiumAverageMg != null) {
                 fmtOneDecimal(summary.sodiumAverageMg) + " mg · " +
-                    L.t("trends_sodium_avg_hint", summary.loggedDays)
+                    L.t("trends_sodium_avg_hint", summary.sodiumLoggedDays)
             } else {
                 L.t("trends_sodium_none")
             },
@@ -233,6 +233,19 @@ internal fun MainActivity.buildTrendsPage(): View {
         ),
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
     )
+    val unknownSodiumEntries = entries.count {
+        it.epochDay in (todayEpochDay - days + 1)..todayEpochDay && !it.sodiumKnown
+    }
+    if (unknownSodiumEntries > 0) {
+        sodiumCard.addView(
+            txt(
+                L.t("trends_sodium_unknown", unknownSodiumEntries),
+                TypeRole.BodySmall.size,
+                c.onSurfaceVariant
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+    }
     col.addView(sodiumCard, margin(bottom = Space.m))
 
     // -------- Optional body weight & water records --------

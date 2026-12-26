@@ -2,6 +2,39 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.10.0 · 食物库解耦 / note与时间 / 未知钠 / AI 外食估算
+
+最终产物：**`KiokuIntake-0.10.0.apk`，51,541,643 bytes**，SHA-256 `74773E003561A0E4B766B7A5709AE8B72618F69897BB4FD9011863EE09BCDAF0`；versionCode12 / 0.10.0；v2/v3通过；`aapt2 dump permissions`仅package行。schema **4→5**。
+
+### 自动检查
+
+- shared29；domain **119 passed**；OCR **558 passed**；i18n **467/467**；M3E35/50 Rounded/每页唯一hero；icons47；资产与diff检查通过。
+- 新增覆盖：`validateNote`（trim/空/280/281）、`parseEatenMinute`（空/9:05/23:59/24:00/12:60）、未知钠从`summarize/totalsByMeal`排除、`TrendMath.sodiumLoggedDays`分母、AI v1/v2 schema、v2未知钠+estimated+confidence+note+time、非法metadata、`recordFromText` v1钠必填 vs v2可未知、估算Prompt（中/英）、CSV metadata四列、备份metadata + 旧v0.9备份缺省兼容。
+
+### 食物库解耦 / 快照权威（Android17模拟器）
+
+- New Intake → 手动录入未收录食物：填`OutsideNoodles / 1bowl / 650kcal / P25 C80 F24`，**钠留空** → 编辑器显示「One-off record, not linked to the library」、`Sodium unknown`（不再显示unknown mg）且可改食物信息；填note `EstimatedWithOil`、time `12:30`并保存：Home 748→**1,398 kcal**，记录行显示`12:30 · OutsideNoodles`、`EstimatedWithOil`、`Sodium unknown; excluded from totals`，钠总量显示`Unknown sodium excluded from total: 1`。Foods仍为24 built-in +1 custom（未被one-off污染）。
+- 打开该记录 → Save & add to library（钠未知）被明确阻止并提示`Enter sodium before saving this food to the library`；经「Edit food details」补钠900 → 保存并加入库成功：Foods 24 built-in + **2 custom**，Home钠未知提示消失；再次打开仍是同一entry（id保留），时间/备注仍在。
+- **库修改不漂移**：Foods编辑`OutsideNoodles`把650改为999 kcal；Home旧记录仍**650 kcal**；打开旧记录编辑器快照仍650、钠900，不读999。证明`openEditIntake`已改为快照权威。
+- 未在真机/模拟器逐一验证「改成未知钠后保存已有entry」与非法note/time弹错误（UI校验由纯测试与共享`saveCurrent`路径覆盖）；「保存并加入库」对未知钠阻止与补钠成功均已实测。
+
+### 元数据 / 未知钠 / 趋势
+
+- 备份导出v0.10为6815 bytes JSON，含`"app_version":"0.10.0"`、`OutsideNoodles`、`"note":"EstimatedWithOil"`、`"eaten_minute":750`、AI note/time、`"estimated":true`、`"sodium_known":false`、模板与body logs；导入确认`26 foods · 6 entries · 1 barcode · 1 unit · 1 template · 1 body-log day`，恢复后Home 2,178 kcal、估算胶囊/18:40/假设note/未知钠提示、one-off 12:30/note均在。旧v0.9备份缺metadata的兼容性由纯测试验证（解析为默认值）；未实际拿旧文件覆盖设备数据。
+- 趋势页钠均值/未知钠提示由纯测试覆盖（有已知钠的天数分母）；本轮未再截趋势画面。Home合计2,178 = 748+650+780；unknown钠条目仅AI牛肉面1条，OutsideNoodles补钠后已排除在unknown计数外。
+
+### AI v2 外食估算（Android17模拟器）
+
+- Prompt弹窗实测显示「Prompt mode / Label / package / Restaurant / meal estimate」及说明；切换estimate并复制无崩溃（Prompt文本由中/英断言验证：schema2、estimated/confidence/note/time、optional sodium、混合菜不虚拆、unknown sodium不可写0）。
+- 导入`kioku_ai_estimate_v2.json`：v2餐厅牛肉面（780kcal、P32 C95 F28、sodium null、estimated true、confidence medium、note、time18:40）。预览显示`1 ready`、`Estimated · confidence medium`、`Eating time (optional) 18:40`、估算假设note、`Sodium unknown (total)`；导入确认额外显示估算行提示；写入后Home2,178kcal，行上「估算」胶囊、18:40、note、`Sodium unknown; excluded from totals`，daily sodium排除unknown；无崩溃。
+- 低置信默认不勾选的筛选逻辑已接入`startFromText`；纯测试覆盖Prompt/解析/metadata，**未单独用low置信fixture测未勾选UI**。v1标签模式Prompt仍schema1且单测保留。
+- 其余旧功能回归：OCR 558、模板/趋势/body logs/条码/备份等既有测试仍通过；schema4→5升级保留748kcal、钠上限1500、模板与体重。
+
+### PLZ110部署
+
+- `install -r`成功 `versionCode11/0.9.0→12/0.10.0`（lastUpdateTime 2026-12-27 00:03:07）。
+- 安装后设备在午夜进入锁屏并显示密码输入；未解锁、未尝试绕过、未读取私有DB或修改真实数据。因此**本轮实体机仅确认安装成功与版本号**；UI/旧数据核验未在真机完成，以上运行时结论来自同APK模拟器。
+
 ## v0.9.0 · 组合餐模板 / Canvas 趋势 / 体重饮水 / OCR 换算
 
 最终产物：**`KiokuIntake-0.9.0.apk`，51,525,259 bytes**，SHA-256 `DD4ACA6CCA7C337B813774E609F00B8152AC5F88D2AC90BFDBCDE2FF6A8F0130`；versionCode11 / versionName0.9.0；v2/v3通过；`aapt2 dump permissions`仅package行。schema **3→4**。

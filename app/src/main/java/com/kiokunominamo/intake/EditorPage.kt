@@ -139,10 +139,13 @@ internal fun MainActivity.buildEditorPage(): View {
         val preview = if (activeFood != null && qty != null) activeFood.unit.scaled(qty) else Nutrition.ZERO
         previewAmount.text = fmtKcal(preview.kcal)
         previewMacros.text = if (activeFood == null) "" else {
-            L.t(
+            if (editorSodiumKnown) L.t(
                 "per_serving_nutrients_format",
                 fmtGrams(preview.proteinG), fmtGrams(preview.carbsG), fmtGrams(preview.fatG),
                 fmtGrams(preview.sodiumMg)
+            ) else L.t(
+                "per_serving_nutrients_unknown_sodium_format",
+                fmtGrams(preview.proteinG), fmtGrams(preview.carbsG), fmtGrams(preview.fatG)
             )
         }
         previewMacros.visibility = if (activeFood == null) View.GONE else View.VISIBLE
@@ -195,10 +198,13 @@ internal fun MainActivity.buildEditorPage(): View {
         )
         selectedCard.addView(
             txt(
-                L.t(
+                if (editorSodiumKnown) L.t(
                     "per_serving_nutrients_format",
                     fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG),
                     fmtGrams(food.unit.sodiumMg)
+                ) else L.t(
+                    "per_serving_nutrients_unknown_sodium_format",
+                    fmtGrams(food.unit.proteinG), fmtGrams(food.unit.carbsG), fmtGrams(food.unit.fatG)
                 ),
                 TypeRole.BodyMedium.size,
                 c.onSecondaryContainer
@@ -214,19 +220,44 @@ internal fun MainActivity.buildEditorPage(): View {
             ),
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
         )
+        if (editorSourceFoodId == null) {
+            selectedCard.addView(
+                txt(L.t("one_off_badge"), TypeRole.BodySmall.size, c.onSecondaryContainer, medium = true),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+            )
+        }
         col.addView(selectedCard, margin(bottom = Space.s))
-        col.addView(
-            m3Button(L.t("change_food"), ButtonStyle.TONAL, c, R.drawable.ic_foods) {
+        val foodActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        foodActions.addView(
+            m3Button(
+                L.t("edit_food_snapshot_action"), ButtonStyle.TONAL, c, R.drawable.ic_edit, fillWidth = true
+            ) { openSnapshotFoodDialog() },
+            LinearLayout.LayoutParams(0, WRAP, 1f)
+        )
+        foodActions.addView(
+            m3Button(
+                L.t("change_food"), ButtonStyle.TONAL, c, R.drawable.ic_foods, fillWidth = true
+            ) {
                 editorSelectingFood = true
                 render(false)
             },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(Space.s)
-            }
+            LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
+        )
+        col.addView(
+            foodActions,
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(Space.s) }
         )
     } else {
         val allFoods = store.foods()
+        col.addView(
+            m3Button(
+                L.t("one_off_entry_action"), ButtonStyle.TONAL, c, R.drawable.ic_edit, fillWidth = true
+            ) { beginOneOffFood() },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(Space.m) }
+        )
         val search = fullRoundField(
             c,
             text = editorQuery,
@@ -281,6 +312,8 @@ internal fun MainActivity.buildEditorPage(): View {
                     contentDescription = "$title, ${fmtKcal(item.unit.kcal)} ${L.t("kcal_unit")}"
                     setOnClickListener {
                         editorFood = item
+                        editorSourceFoodId = item.id
+                        editorSodiumKnown = true
                         editorSelectingFood = false
                         render(false)
                     }
@@ -462,6 +495,52 @@ internal fun MainActivity.buildEditorPage(): View {
         col.addView(qtyCard, margin(bottom = Space.m))
     }
 
+    // -------- Optional note + optional eating time --------
+    if (food != null) {
+        col.addView(m3SectionHeader(L.t("more_details"), "", c), margin(bottom = Space.m))
+        val moreCard = m3Card(c.surfaceContainerLow, Shape.XL, Space.card)
+        val noteField = fullRoundField(
+            c, editorNote, L.t("note_hint"), InputType.TYPE_CLASS_TEXT
+        )
+        noteField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editorNote = s?.toString() ?: ""
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        moreCard.addView(
+            txt(L.t("note_label"), TypeRole.LabelLarge.size, c.onSurfaceVariant, heavy = true)
+        )
+        moreCard.addView(
+            noteField,
+            LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
+        )
+        val timeField = fullRoundField(
+            c, editorEatenMinute, L.t("eaten_time_hint"), InputType.TYPE_CLASS_TEXT
+        )
+        timeField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editorEatenMinute = s?.toString() ?: ""
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        moreCard.addView(
+            txt(L.t("eaten_time_label"), TypeRole.LabelLarge.size, c.onSurfaceVariant, heavy = true),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.l) }
+        )
+        moreCard.addView(
+            timeField,
+            LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
+        )
+        moreCard.addView(
+            txt(L.t("eaten_time_help"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+        col.addView(moreCard, margin(bottom = Space.m))
+    }
+
     val errorView = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
         visibility = View.GONE
         gravity = Gravity.CENTER_HORIZONTAL
@@ -474,43 +553,102 @@ internal fun MainActivity.buildEditorPage(): View {
         errorView.visibility = View.VISIBLE
     }
 
-    val save = m3Button(L.t("save_intake"), ButtonStyle.FILLED, c, R.drawable.ic_check) {
+    fun saveCurrent(addToLibrary: Boolean) {
         val chosenFood = editorFood
         if (chosenFood == null) {
             showError(L.t("error_choose_food"))
-            return@m3Button
+            return
         }
         val qty = IntakeRules.parseQuantity(editorQuantity)
         if (qty == null) {
             showError(L.t("error_invalid_quantity"))
-            return@m3Button
+            return
+        }
+        val noteResult = IntakeRules.validateNote(editorNote)
+        if (noteResult is IntakeResult.Invalid) {
+            showError(intakeErrorText(noteResult.error))
+            return
+        }
+        val timeResult = IntakeRules.parseEatenMinute(editorEatenMinute)
+        if (timeResult is IntakeResult.Invalid) {
+            showError(intakeErrorText(timeResult.error))
+            return
+        }
+        val note = (noteResult as IntakeResult.Valid).value
+        val eatenMinute = (timeResult as IntakeResult.Valid).value
+        if (addToLibrary && !editorSodiumKnown) {
+            showError(L.t("error_library_sodium_required"))
+            return
         }
         val existing = editorEntryId?.let { store.entryById(it) }
-        val entry = IntakeEntry(
+        var entry = IntakeEntry(
             id = existing?.id ?: 0L,
             epochDay = existing?.epochDay ?: selectedEpochDay,
             meal = editorMeal,
-            foodId = chosenFood.id.takeIf { it > 0L },
+            foodId = editorSourceFoodId?.takeIf { it > 0L },
             foodKey = chosenFood.builtInKey,
             foodName = chosenFood.name,
             serving = chosenFood.serving,
             quantity = qty,
             unit = chosenFood.unit,
-            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            note = note,
+            eatenMinute = eatenMinute,
+            estimated = existing?.estimated ?: editorEstimated,
+            sodiumKnown = editorSodiumKnown
         )
         try {
+            if (addToLibrary) {
+                val checked = IntakeRules.validateCustomFood(
+                    chosenFood.name, chosenFood.serving,
+                    formatQuantity(chosenFood.unit.kcal),
+                    formatQuantity(chosenFood.unit.proteinG),
+                    formatQuantity(chosenFood.unit.carbsG),
+                    formatQuantity(chosenFood.unit.fatG),
+                    formatQuantity(chosenFood.unit.sodiumMg)
+                )
+                if (checked is IntakeResult.Invalid) {
+                    showError(intakeErrorText(checked.error))
+                    return
+                }
+                val newId = store.saveCustomFood(
+                    Food(
+                        builtInKey = null,
+                        name = chosenFood.name,
+                        serving = chosenFood.serving,
+                        unit = chosenFood.unit
+                    )
+                )
+                entry = entry.copy(foodId = newId, foodKey = null)
+                editorSourceFoodId = newId
+            }
             store.saveEntry(entry)
-            toast(L.t("entry_saved"))
+            toast(L.t(if (addToLibrary) "entry_saved_library" else "entry_saved"))
             screen = Screen.TODAY
             render(true)
         } catch (e: Exception) {
             showError(e.message ?: "Invalid intake")
         }
     }
+    val save = m3Button(L.t("save_intake"), ButtonStyle.FILLED, c, R.drawable.ic_check) {
+        saveCurrent(addToLibrary = false)
+    }
     col.addView(
         save,
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
     )
+    if (food != null && editorSourceFoodId == null) {
+        col.addView(
+            m3Button(
+                L.t("save_and_add_library"), ButtonStyle.TONAL, c, R.drawable.ic_foods, fillWidth = true
+            ) { saveCurrent(addToLibrary = true) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+        )
+        col.addView(
+            txt(L.t("save_and_add_library_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+        )
+    }
     if (editing) {
         val delete = m3Button(
             L.t("delete_entry"), ButtonStyle.OUTLINED, c, R.drawable.ic_delete, danger = true
@@ -669,6 +807,88 @@ private fun MainActivity.openFoodUnitsDialog(food: Food, unit: String) {
                     error.visibility = View.GONE
                     validated = result.valueOrNull
                     true
+                }
+            }
+        }
+        .show()
+}
+
+/** Starts a one-off intake snapshot, not a library Food row. */
+private fun MainActivity.beginOneOffFood() {
+    openSnapshotFoodDialog(newOneOff = true)
+}
+
+/**
+ * Edits the selected intake's food snapshot (name, serving, per-serving nutrition, optional
+ * sodium). Never mutates the library. For a library-linked entry the foodId stays as a
+ * provenance link, but values loaded/saved here always come from the snapshot.
+ */
+internal fun MainActivity.openSnapshotFoodDialog(newOneOff: Boolean = false) {
+    val existing = if (newOneOff) null else editorFood
+    val initialDisplayName = existing?.let { L.foodName(it.builtInKey, it.name) } ?: ""
+    val initialDisplayServing = existing?.let { L.foodServing(it.builtInKey, it.serving) } ?: ""
+    val initialForForm = existing?.let {
+        it.copy(
+            id = 0L,
+            name = initialDisplayName,
+            serving = initialDisplayServing,
+            unit = if (editorSodiumKnown) it.unit else it.unit.copy(sodiumMg = 0.0)
+        )
+    }
+    val form = customFoodForm(initialForForm, sodiumOptional = true)
+    val refs = form.tag as FormRefs
+    if (existing != null && !editorSodiumKnown) refs.sodium.setText("")
+    var validated: Food? = null
+    var validatedKnown = true
+    MdDialog(this, c)
+        .title(L.t(if (newOneOff || existing == null) "one_off_food_title" else "edit_food_snapshot_title"))
+        .content(form)
+        .negative(L.t("cancel"))
+        .positive(L.t("save")) {
+            val base = validated ?: return@positive
+            val keepKey = existing?.builtInKey?.takeIf { key ->
+                key.isNotBlank() && base.name == initialDisplayName && base.serving == initialDisplayServing
+            }
+            editorFood = Food(
+                id = 0L,
+                builtInKey = keepKey,
+                name = base.name,
+                serving = base.serving,
+                unit = base.unit
+            )
+            editorSodiumKnown = validatedKnown
+            if (newOneOff) {
+                editorSourceFoodId = null
+                editorEstimated = false
+            }
+            editorSelectingFood = false
+            render(false)
+        }
+        .positiveGuard {
+            val sodiumText = refs.sodium.text.toString().trim()
+            val known = sodiumText.isNotBlank()
+            when (
+                val result = IntakeRules.validateCustomFood(
+                    refs.name.text.toString(),
+                    refs.serving.text.toString(),
+                    refs.kcal.text.toString(),
+                    refs.protein.text.toString(),
+                    refs.carbs.text.toString(),
+                    refs.fat.text.toString(),
+                    if (known) sodiumText else "0"
+                )
+            ) {
+                is IntakeResult.Valid -> {
+                    validated = result.value
+                    validatedKnown = known
+                    refs.error.visibility = View.GONE
+                    true
+                }
+                is IntakeResult.Invalid -> {
+                    validated = null
+                    refs.error.text = intakeErrorText(result.error)
+                    refs.error.visibility = View.VISIBLE
+                    false
                 }
             }
         }

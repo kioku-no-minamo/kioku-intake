@@ -542,7 +542,7 @@ fun main() {
               "date": "2026-12-25", "meal": "BREAKFAST", "food": " 燕麦拿铁 ",
               "serving": "1杯（300ml）", "servings": "1", "kcal": 180,
               "protein_g": "9", "carbs_g": "18", "fat_g": 7, "sodium_mg": "110",
-              "note": "extra"
+              "unexpected": "extra"
             },
             {
               "date": "2026-12-25", "meal": "lunch", "food": "鸡蛋",
@@ -571,7 +571,7 @@ fun main() {
         "AI: food/meal/date/serving normalized and unknown extras reported",
         aiLatte?.food == "燕麦拿铁" && aiLatte.meal == Meal.BREAKFAST &&
             aiLatte.epochDay == LocalDate.of(2026, 12, 25).toEpochDay() &&
-            aiLatte.serving == "1杯（300ml）" && aiLatte.ignored.map { it.field } == listOf("note")
+            aiLatte.serving == "1杯（300ml）" && aiLatte.ignored.map { it.field } == listOf("unexpected")
     )
     check(
         "AI: per-serving nutrition is retained and totals scale by servings",
@@ -695,7 +695,7 @@ fun main() {
         aiFailureCode("{'schema_version':1,'records':[]}") == AiParseCode.NO_JSON
     )
     check("AI: missing schema rejected", aiFailureCode("""{"records":[]}""") == AiParseCode.SCHEMA_MISSING)
-    check("AI: unsupported schema rejected", aiFailureCode("""{"schema_version":2,"records":[]}""") == AiParseCode.SCHEMA_UNSUPPORTED)
+    check("AI: unsupported schema rejected", aiFailureCode("""{"schema_version":3,"records":[]}""") == AiParseCode.SCHEMA_UNSUPPORTED)
     check("AI: non-integer schema rejected", aiFailureCode("""{"schema_version":"1","records":[]}""") == AiParseCode.SCHEMA_UNSUPPORTED)
     check("AI: missing records rejected", aiFailureCode("""{"schema_version":1}""") == AiParseCode.RECORDS_MISSING)
     check("AI: records object rejected", aiFailureCode("""{"schema_version":1,"records":{}}""") == AiParseCode.RECORDS_NOT_ARRAY)
@@ -729,6 +729,83 @@ fun main() {
         enPrompt.contains("[Output]") && enPrompt.contains("sodium_mg") && enPrompt.contains("Rice") &&
             !enPrompt.contains("【输出要求】")
     )
+    val estZhPrompt = AiPrompt.build(
+        AiPromptContext("2026-12-25", SeedFoods.all, emptyList()),
+        AiPromptSelection(mode = AiPromptMode.ESTIMATE)
+    )
+    L.setLanguage("en")
+    val estEnPrompt = AiPrompt.build(
+        AiPromptContext("2026-12-25", SeedFoods.all, emptyList()),
+        AiPromptSelection(mode = AiPromptMode.ESTIMATE)
+    )
+    L.setLanguage("zh")
+    check(
+        "AI estimate prompt (zh/en) uses schema 2, confidence, assumptions, time and optional sodium",
+        estZhPrompt.contains("\"schema_version\": 2") && estZhPrompt.contains("\"estimated\"") &&
+            estZhPrompt.contains("\"confidence\"") && estZhPrompt.contains("\"note\"") &&
+            estZhPrompt.contains("\"time\"") && estZhPrompt.contains("钠未知时填 null") &&
+            estZhPrompt.contains("不要自行拆原料") &&
+            estEnPrompt.contains("\"schema_version\": 2") && estEnPrompt.contains("[Estimation rules]") &&
+            estEnPrompt.contains("Never use 0 to mean unknown") &&
+            !estEnPrompt.contains("label-transcription mode")
+    )
+    check(
+        "AI label prompt is strict transcription and does not invite estimation",
+        zhPrompt.contains("标签抄录模式") && zhPrompt.contains("\"schema_version\": 1") &&
+            enPrompt.contains("label-transcription mode") && !enPrompt.contains("\"schema_version\": 2")
+    )
+
+    // ---- AI v2: restaurant estimate rows, optional sodium, metadata and local revalidation ----
+    val aiEstimateRaw = """
+        {"schema_version":2,"source":"restaurant-estimate","expected_kcal":null,"records":[
+          {"date":"2026-12-25","meal":"lunch","food":"红烧牛肉面","serving":"1份（堂食标准份，约650g）",
+           "servings":"1","kcal":"780","protein_g":"32","carbs_g":"95","fat_g":"28",
+           "sodium_mg":null,"estimated":true,"confidence":"low",
+           "note":"按常见牛肉面配方估算，含烹调油和汤底；钠未估算","time":"12:30"},
+          {"date":"2026-12-25","meal":"dinner","food":"清炒时蔬","serving":"1盘（约300g）",
+           "servings":"1","kcal":"180","protein_g":"5","carbs_g":"12","fat_g":"12",
+           "estimated":true,"confidence":"medium"}
+        ]}
+    """.trimIndent()
+    val aiEstEnv = (AiImport.parse(aiEstimateRaw) as? AiParseResult.Success)?.envelope
+    val aiEst = aiEstEnv?.records?.getOrNull(0)
+    check(
+        "AI v2: estimate row with null sodium is valid and keeps provenance/assumptions/time",
+        aiEstEnv != null && aiEstEnv.schemaVersion == 2 && aiEstEnv.validCount == 2 &&
+            aiEst != null && aiEst.estimated && aiEst.confidence == "low" && !aiEst.sodiumKnown &&
+            aiEst.note.contains("汤底") && aiEst.eatenMinute == 750 &&
+            aiEst.unit == Nutrition(780.0, 32.0, 95.0, 28.0, 0.0) &&
+            aiEst.total?.kcal == 780.0 && aiEstEnv.records[1].sodiumKnown == false
+    )
+    val aiEstEntry = aiEst?.toEntry()
+    check(
+        "AI v2: estimate row converts to snapshot with estimated/note/time and unknown sodium",
+        aiEstEntry != null && aiEstEntry.estimated && !aiEstEntry.sodiumKnown &&
+            aiEstEntry.note.contains("汤底") && aiEstEntry.eatenMinute == 750 &&
+            aiEstEntry.foodId == null && aiEstEntry.foodName == "红烧牛肉面"
+    )
+    val aiMetaBad = AiImport.parse(
+        """{"schema_version":2,"records":[{"date":"2026-12-25","meal":"lunch","food":"面","serving":"1碗","servings":"1","kcal":"500","protein_g":"20","carbs_g":"60","fat_g":"20","sodium_mg":null,"estimated":true,"confidence":"certain","note":"${"x".repeat(281)}","time":"24:00"}]}"""
+    ) as? AiParseResult.Success
+    val aiMetaReasons = aiMetaBad?.envelope?.records?.getOrNull(0)?.reasons?.map { it.field }?.toSet() ?: emptySet()
+    check(
+        "AI v2: invalid confidence, overlong note and impossible time are rejected per field",
+        aiMetaReasons == setOf("confidence", "note", "time")
+    )
+    val baseV2Map = mapOf(
+        "date" to "2026-12-25", "meal" to "snack", "food" to "外食小食",
+        "serving" to "1份（约120g）", "servings" to "1", "kcal" to "260",
+        "protein_g" to "10", "carbs_g" to "30", "fat_g" to "11",
+        "estimated" to "true", "confidence" to "high", "note" to "估算"
+    )
+    val aiV1NoSodium = AiImport.recordFromText(0, baseV2Map, emptyList(), 1)
+    val aiV2NoSodium = AiImport.recordFromText(0, baseV2Map, emptyList(), 2)
+    check(
+        "AI schema 1 still requires sodium while schema 2 accepts unknown sodium",
+        !aiV1NoSodium.valid && aiV1NoSodium.reasons.any { it.field == "sodium_mg" && it.code == AiIssueCode.MISSING } &&
+            aiV2NoSodium.valid && !aiV2NoSodium.sodiumKnown && aiV2NoSodium.estimated &&
+            aiV2NoSodium.confidence == "high" && aiV2NoSodium.note == "估算"
+    )
 
     // ---- Local JSON backup / CSV analysis codec ----
     val backupDay = LocalDate.of(2026, 12, 25).toEpochDay()
@@ -746,6 +823,11 @@ fun main() {
         unit = Nutrition(100.0, 10.0, 20.0, 5.0, 10.0),
         day = backupDay, createdAt = 1234L
     ).copy(foodId = 2L, foodName = "燕麦, \"招牌\"", serving = "1碗（150 g）")
+    val metaEntry = backupEntry.copy(
+        id = 2L, epochDay = backupDay + 1, meal = Meal.LUNCH,
+        foodName = "外食炒饭", note = "外食估算，含烹调油", eatenMinute = 750,
+        estimated = true, sodiumKnown = false, unit = Nutrition(600.0, 18.0, 75.0, 22.0, 0.0)
+    )
     val backupTemplate = MealTemplate(
         id = 1L, name = "早餐组合",
         items = listOf(MealTemplateItem(id = 1L, templateId = 1L, foodId = 1L, quantity = 0.5, sortOrder = 1)),
@@ -758,7 +840,7 @@ fun main() {
         foods = backupFoods,
         barcodes = listOf(backupBarcode),
         units = listOf(backupUnit),
-        entries = listOf(backupEntry),
+        entries = listOf(backupEntry, metaEntry),
         templates = listOf(backupTemplate),
         bodyLogs = listOf(BodyLog(epochDay = backupDay, weightKg = 70.5, waterMl = 1500.0))
     )
@@ -774,7 +856,10 @@ fun main() {
         backupJson.contains("\"archived\":true") && backupJson.contains("\"sodium_limit_mg\":1500.5") &&
             backupJson.contains("\"code\":\"6973431860182\"") && backupJson.contains("\"label\":\"1块\"") &&
             backupJson.contains("\"templates\":[") && backupJson.contains("\"body_logs\":[") &&
-            backupJson.contains("\"weight_kg\":70.5")
+            backupJson.contains("\"weight_kg\":70.5") &&
+            backupJson.contains("\"note\":\"外食估算，含烹调油\"") &&
+            backupJson.contains("\"eaten_minute\":750") &&
+            backupJson.contains("\"estimated\":true") && backupJson.contains("\"sodium_known\":false")
     )
     check(
         "backup JSON rejects wrong schema, invalid JSON, dangling barcode and bad meal",
@@ -783,16 +868,72 @@ fun main() {
             BackupCodec.decodeJson(backupJson.replace("\"food_id\":2,\"code\"", "\"food_id\":99,\"code\"")) == BackupDecodeResult.Failure &&
             BackupCodec.decodeJson(backupJson.replace("\"meal\":\"breakfast\"", "\"meal\":\"brunch\"")) == BackupDecodeResult.Failure
     )
+    val legacyBackupJson = backupJson.replace(
+        Regex(",\"note\":\"[^\"]*\",\"eaten_minute\":(?:null|[0-9]+),\"estimated\":(?:true|false),\"sodium_known\":(?:true|false)"),
+        ""
+    )
+    val legacyDecoded = BackupCodec.decodeJson(legacyBackupJson)
+    check(
+        "backup JSON missing v0.10 entry metadata stays importable with safe defaults",
+        legacyDecoded is BackupDecodeResult.Success &&
+            legacyDecoded.payload.entries.size == 2 &&
+            legacyDecoded.payload.entries.all {
+                it.note == "" && it.eatenMinute == null && !it.estimated && it.sodiumKnown
+            },
+        "stillHasNote=${legacyBackupJson.contains("\"note\":")} decoded=${legacyDecoded::class.simpleName} " +
+            "entries=${(legacyDecoded as? BackupDecodeResult.Success)?.payload?.entries?.joinToString { "${it.note}|${it.eatenMinute}|${it.estimated}|${it.sodiumKnown}" }}"
+    )
     val backupCsv = BackupCodec.encodeCsv(listOf(backupEntry))
     check(
         "CSV export has BOM, header, one daily summary and one consumed-total entry",
-        backupCsv.startsWith("\uFEFFrecord_type,date,meal,food,serving,quantity,kcal,protein_g,carbs_g,fat_g,sodium_mg,created_at,entries\r\n") &&
-            backupCsv.contains("daily,2026-12-25,,,,,35,3.5,7,1.75,3.5,,1\r\n") &&
-            backupCsv.contains("entry,2026-12-25,breakfast,\"燕麦, \"\"招牌\"\"\",1碗（150 g）,0.35,35,3.5,7,1.75,3.5,1234,\r\n")
+        backupCsv.startsWith("\uFEFFrecord_type,date,meal,food,serving,quantity,kcal,protein_g,carbs_g,fat_g,sodium_mg,created_at,entries,eaten_time,note,estimated,sodium_known\r\n") &&
+            backupCsv.contains("daily,2026-12-25,,,,,35,3.5,7,1.75,3.5,,1,,,0,1\r\n") &&
+            backupCsv.contains("entry,2026-12-25,breakfast,\"燕麦, \"\"招牌\"\"\",1碗（150 g）,0.35,35,3.5,7,1.75,3.5,1234,,,,0,1\r\n")
     )
     check(
         "CSV export for empty history still has the header",
-        BackupCodec.encodeCsv(emptyList()).trimEnd().endsWith(",entries")
+        BackupCodec.encodeCsv(emptyList()).trimEnd().endsWith(",sodium_known")
+    )
+    val metaCsv = BackupCodec.encodeCsv(listOf(metaEntry))
+    check(
+        "CSV export carries time, note, estimated and unknown-sodium flags; daily sodium excludes unknown",
+        metaCsv.contains("daily,2026-12-26,,,,,210,6.3,26.25,7.7,0,,1,,,1,0\r\n") &&
+            metaCsv.contains("entry,2026-12-26,lunch,外食炒饭,1碗（150 g）,0.35,210,6.3,26.25,7.7,0,1234,,12:30,外食估算，含烹调油,1,0\r\n")
+    )
+
+    // ---- v0.10 note/time validation, unknown sodium and snapshot metadata ----
+    check(
+        "validateNote trims and enforces max length; empty is allowed",
+        IntakeRules.validateNote("  外食估算  ").valueOrNull == "外食估算" &&
+            IntakeRules.validateNote("").valueOrNull == "" &&
+            IntakeRules.validateNote("x".repeat(281)).errorOrNull == IntakeError.NOTE_TOO_LONG &&
+            IntakeRules.validateNote("x".repeat(280)).isValid
+    )
+    check(
+        "parseEatenMinute accepts optional 24h times and rejects impossible values",
+        IntakeRules.parseEatenMinute("").valueOrNull == null &&
+            IntakeRules.parseEatenMinute("9:05").valueOrNull == 545 &&
+            IntakeRules.parseEatenMinute("23:59").valueOrNull == 1439 &&
+            IntakeRules.parseEatenMinute("24:00").errorOrNull == IntakeError.TIME_FORMAT &&
+            IntakeRules.parseEatenMinute("12:60").errorOrNull == IntakeError.TIME_FORMAT &&
+            IntakeRules.parseEatenMinute("abc").errorOrNull == IntakeError.TIME_FORMAT
+    )
+    val knownEntry = entry(Meal.BREAKFAST, day = backupDay, unit = Nutrition(100.0, 5.0, 10.0, 2.0, 120.0))
+    val unknownEntry = entry(Meal.LUNCH, day = backupDay, unit = Nutrition(200.0, 8.0, 20.0, 8.0, 0.0))
+        .copy(sodiumKnown = false)
+    val sodiumSum = IntakeMath.summarize(listOf(knownEntry, unknownEntry))
+    val sodiumByMeal = IntakeMath.totalsByMeal(listOf(knownEntry, unknownEntry))
+    check(
+        "unknown sodium is excluded from day/meal totals but still leaves kcal/macros",
+        close(sodiumSum.kcal, 300.0) && close(sodiumSum.sodiumMg, 120.0) &&
+            close(sodiumByMeal.getValue(Meal.LUNCH).kcal, 200.0) &&
+            close(sodiumByMeal.getValue(Meal.LUNCH).sodiumMg, 0.0) &&
+            IntakeMath.unknownSodiumCount(listOf(knownEntry, unknownEntry)) == 1
+    )
+    val unknownTrend = TrendMath.build(listOf(knownEntry, unknownEntry), backupDay, 7)
+    check(
+        "trend sodium average uses days with known sodium and reports the denominator",
+        unknownTrend.sodiumLoggedDays == 1 && close(unknownTrend.sodiumAverageMg ?: -1.0, 120.0)
     )
 
     // ---- Meal templates, body logs and native trend math ----

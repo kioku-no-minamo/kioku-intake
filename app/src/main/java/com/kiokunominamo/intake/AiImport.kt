@@ -54,15 +54,25 @@ internal data class AiRecord(
     val sodiumRaw: String = "",
     val reasons: List<AiIssue> = emptyList(),
     val ignored: List<AiIgnored> = emptyList(),
-    val suspectedDuplicate: Boolean = false
+    val suspectedDuplicate: Boolean = false,
+    /** v2 metadata: estimated meals keep their provenance; v1 rows default to false. */
+    val estimated: Boolean = false,
+    val confidence: String = "",
+    val note: String = "",
+    val eatenMinute: Int? = null,
+    val sodiumKnown: Boolean = true,
+    val noteRaw: String = "",
+    val timeRaw: String = "",
+    val confidenceRaw: String = ""
 ) {
     /** True only when every required field passed local validation. */
     val valid: Boolean get() = reasons.isEmpty()
 
     /** Per-serving nutrition, retained even while another field still needs manual completion. */
     val unit: Nutrition? = if (
-        kcal != null && proteinG != null && carbsG != null && fatG != null && sodiumMg != null
-    ) Nutrition(kcal, proteinG, carbsG, fatG, sodiumMg) else null
+        kcal != null && proteinG != null && carbsG != null && fatG != null &&
+            (sodiumMg != null || !sodiumKnown)
+    ) Nutrition(kcal, proteinG, carbsG, fatG, sodiumMg ?: 0.0) else null
 
     val total: Nutrition? = if (unit != null && quantity != null) unit.scaled(quantity) else null
 
@@ -82,7 +92,11 @@ internal data class AiRecord(
             serving = serving,
             quantity = requireNotNull(quantity),
             unit = requireNotNull(unit),
-            createdAt = createdAt
+            createdAt = createdAt,
+            note = note,
+            eatenMinute = eatenMinute,
+            estimated = estimated,
+            sodiumKnown = sodiumKnown
         )
     }
 }
@@ -125,7 +139,8 @@ internal data class AiExistingRecord(
 )
 
 internal object AiImport {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
+    val SUPPORTED_SCHEMAS = setOf(1, 2)
     const val MAX_INPUT_CHARS = 2_000_000
     const val MAX_SOURCE_CHARS = 120
     const val MAX_SHORT_CHARS = 120
@@ -136,10 +151,12 @@ internal object AiImport {
 
     private val KNOWN_FIELDS = setOf(
         "date", "meal", "food", "serving", "servings",
-        "kcal", "protein_g", "carbs_g", "fat_g", "sodium_mg"
+        "kcal", "protein_g", "carbs_g", "fat_g", "sodium_mg",
+        "estimated", "confidence", "note", "time"
     )
     private val TEXT_FIELDS = listOf("date", "meal", "food", "serving")
     private val NUMBER_FIELDS = listOf("servings", "kcal", "protein_g", "carbs_g", "fat_g", "sodium_mg")
+    private val META_TEXT_FIELDS = listOf("confidence", "note", "time")
 
     // ------------------------------------------------------------------ public API
 
@@ -154,7 +171,7 @@ internal object AiImport {
         }
         val schema = intValue(schemaValue)
             ?: return AiParseResult.Failure(AiParseCode.SCHEMA_UNSUPPORTED, brief(describe(schemaValue)))
-        if (schema != SCHEMA_VERSION) {
+        if (schema !in SUPPORTED_SCHEMAS) {
             return AiParseResult.Failure(AiParseCode.SCHEMA_UNSUPPORTED, schema.toString())
         }
 
@@ -172,11 +189,11 @@ internal object AiImport {
             else -> null
         }
         val records = applyDuplicates(
-            recordsValue.items.mapIndexed { i, v -> parseRecord(i, v) },
+            recordsValue.items.mapIndexed { i, v -> parseRecord(i, v, schema) },
             existing
         )
         return AiParseResult.Success(
-            AiEnvelope(SCHEMA_VERSION, source, expected, records)
+            AiEnvelope(schema, source, expected, records)
         )
     }
 
@@ -184,14 +201,23 @@ internal object AiImport {
     fun recordFromText(
         index: Int,
         values: Map<String, String>,
-        existing: List<AiExistingRecord> = emptyList()
+        existing: List<AiExistingRecord> = emptyList(),
+        schemaVersion: Int = SCHEMA_VERSION
     ): AiRecord {
         val fields = LinkedHashMap<String, AiJson>()
         for (key in TEXT_FIELDS + NUMBER_FIELDS) {
             val value = values[key]?.trim().orEmpty()
             if (value.isNotEmpty()) fields[key] = AiJson.Str(value)
         }
-        val record = parseRecord(index, AiJson.Obj(fields))
+        for (key in META_TEXT_FIELDS) {
+            val value = values[key]?.trim().orEmpty()
+            if (value.isNotEmpty()) fields[key] = AiJson.Str(value)
+        }
+        values["estimated"]?.trim()?.lowercase()?.let { raw ->
+            if (raw == "true" || raw == "1") fields["estimated"] = AiJson.Bool(true)
+            else if (raw == "false" || raw == "0") fields["estimated"] = AiJson.Bool(false)
+        }
+        val record = parseRecord(index, AiJson.Obj(fields), schemaVersion)
         return record.copy(suspectedDuplicate = isDuplicate(record, existing))
     }
 
@@ -222,7 +248,7 @@ internal object AiImport {
 
     // ------------------------------------------------------------------ validation
 
-    private fun parseRecord(i: Int, value: AiJson): AiRecord {
+    private fun parseRecord(i: Int, value: AiJson, schemaVersion: Int = 1): AiRecord {
         if (value !is AiJson.Obj) {
             return AiRecord(
                 i,
@@ -243,6 +269,9 @@ internal object AiImport {
         val carbsRaw = textOf(m["carbs_g"])
         val fatRaw = textOf(m["fat_g"])
         val sodiumRaw = textOf(m["sodium_mg"])
+        val noteRaw = textOf(m["note"])
+        val timeRaw = textOf(m["time"])
+        val confidenceRaw = textOf(m["confidence"])
 
         fun requiredString(key: String, raw: String): String? {
             val v = m[key]
@@ -288,6 +317,10 @@ internal object AiImport {
         for (key in NUMBER_FIELDS) {
             val v = m[key]
             if (v == null || v is AiJson.Null) {
+                if (key == "sodium_mg" && schemaVersion >= 2) {
+                    parsedNumbers[key] = null
+                    continue
+                }
                 reasons.add(AiIssue(AiIssueCode.MISSING, key)); parsedNumbers[key] = null; continue
             }
             val raw = numberText(v)
@@ -301,6 +334,37 @@ internal object AiImport {
                 parsedNumbers[key] = null
             } else parsedNumbers[key] = probe
         }
+
+        // v2 metadata is optional. Rows from the estimate prompt default to estimated=true,
+        // so an explicit "estimated": false is the only way to mark a v2 row as transcribed.
+        var estimated = schemaVersion >= 2
+        when (val ev = m["estimated"]) {
+            null, is AiJson.Null -> {}
+            is AiJson.Bool -> estimated = ev.value
+            is AiJson.Str -> when (ev.value.trim().lowercase(Locale.ROOT)) {
+                "true" -> estimated = true
+                "false" -> estimated = false
+                else -> reasons.add(AiIssue(AiIssueCode.INVALID, "estimated", brief(describe(ev))))
+            }
+            else -> reasons.add(AiIssue(AiIssueCode.INVALID, "estimated", brief(describe(ev))))
+        }
+        val confidence = confidenceRaw.trim().lowercase(Locale.ROOT)
+        if (confidence.isNotEmpty() && confidence !in setOf("low", "medium", "high")) {
+            reasons.add(AiIssue(AiIssueCode.INVALID, "confidence", brief(confidenceRaw)))
+        }
+        val note = noteRaw.trim()
+        if (note.length > IntakeRules.NOTE_MAX_CHARS) {
+            reasons.add(AiIssue(AiIssueCode.INVALID, "note", brief(note.take(40))))
+        }
+        val timeResult = IntakeRules.parseEatenMinute(timeRaw)
+        val eatenMinute: Int? = when (timeResult) {
+            is IntakeResult.Valid -> timeResult.value
+            is IntakeResult.Invalid -> {
+                reasons.add(AiIssue(AiIssueCode.INVALID, "time", brief(timeRaw)))
+                null
+            }
+        }
+        val sodiumKnown = !(schemaVersion >= 2 && parsedNumbers["sodium_mg"] == null)
 
         val ignored = m.keys.filter { it !in KNOWN_FIELDS }.map {
             AiIgnored(it, brief(describe(m[it])))
@@ -326,7 +390,15 @@ internal object AiImport {
             fatRaw = fatRaw.take(MAX_SHORT_CHARS),
             sodiumRaw = sodiumRaw.take(MAX_SHORT_CHARS),
             reasons = reasons,
-            ignored = ignored
+            ignored = ignored,
+            estimated = estimated,
+            confidence = confidence,
+            note = note.take(IntakeRules.NOTE_MAX_CHARS),
+            eatenMinute = eatenMinute,
+            sodiumKnown = sodiumKnown,
+            noteRaw = noteRaw.take(IntakeRules.NOTE_MAX_CHARS + 1),
+            timeRaw = timeRaw.take(MAX_SHORT_CHARS),
+            confidenceRaw = confidenceRaw.take(MAX_SHORT_CHARS)
         )
     }
 
@@ -623,10 +695,13 @@ internal data class AiPromptContext(
     val customFoods: List<Food>
 )
 
+internal enum class AiPromptMode { LABEL, ESTIMATE }
+
 internal data class AiPromptSelection(
     val currentDate: Boolean = true,
     val builtInFoods: Boolean = true,
-    val customFoods: Boolean = false
+    val customFoods: Boolean = false,
+    val mode: AiPromptMode = AiPromptMode.LABEL
 )
 
 internal object AiPrompt {
@@ -634,7 +709,13 @@ internal object AiPrompt {
     private const val NONE_EN = "Not provided"
 
     fun build(ctx: AiPromptContext, selection: AiPromptSelection = AiPromptSelection()): String =
-        if (L.lang == "en") buildEnglish(ctx, selection) else buildChinese(ctx, selection)
+        if (L.lang == "en") {
+            if (selection.mode == AiPromptMode.ESTIMATE) buildEnglishEstimate(ctx, selection)
+            else buildEnglish(ctx, selection)
+        } else {
+            if (selection.mode == AiPromptMode.ESTIMATE) buildChineseEstimate(ctx, selection)
+            else buildChinese(ctx, selection)
+        }
 
     private fun num(v: Double): String {
         val rounded = Math.round(v * 100.0) / 100.0
@@ -686,7 +767,7 @@ internal object AiPrompt {
 【提取、估算与拆分规则】
 1. 按实际摄入的独立食物或菜品拆分记录；如"1碗米饭和2个鸡蛋"拆成两条，servings 分别为 1 和 2。
 2. 所有营养值均按每份填写；实际摄入合计 = 每份值 × servings。不要把整餐合计填成每份值。
-3. 营养值可依据标签、食谱或常见食物成分进行合理估算；date 和 meal 必须来自输入或上下文。无法确定的必填字段填 null，不要为了通过校验编造日期、餐次或数值。
+3. 这是标签抄录模式：营养值只按标签原文抄录；缺失、模糊或无法辨认的字段填 null，不要根据食谱、能量反推或 NRV% 自行估算（OCR 草稿页的手动 NRV 辅助不在此处自动执行）。date 和 meal 必须来自输入或上下文；无法确定的必填字段填 null，不要为了通过校验编造日期、餐次或数值。
 4. expected_kcal 只填输入明确给出的能量合计，不要把估算值相加后填入；合计时按每条 kcal × servings 计算。
 5. 只输出上述字段，不要添加备注、置信度或其他未定义键。
 
@@ -736,7 +817,7 @@ You are a dietary intake extractor. From the meal text, food description or phot
 [Extraction, estimation and splitting]
 1. Split into one record per consumed food or dish. "1 bowl of rice and 2 eggs" becomes two rows with servings 1 and 2.
 2. Every nutrient is per serving. The consumed total is nutrient × servings. Never put the whole-meal total in a per-serving field.
-3. Nutrition may be estimated from a label, recipe or common food composition. date and meal must come from the input or the supplied context. Put null for a required value that cannot be determined; do not invent a date, meal or number just to pass validation.
+3. This is label-transcription mode: copy nutrition only from the printed label. Put null for missing, blurry or unreadable values; do not estimate from recipes, back-calculate from energy or infer from NRV% (the OCR draft's manual NRV helper is separate). date and meal must come from the input or the supplied context. Put null for a required value that cannot be determined; do not invent a date, meal or number just to pass validation.
 4. Fill expected_kcal only when the input explicitly provides a total; do not sum the estimates into it. The total is each row's kcal × servings.
 5. Emit only the fields above. Do not add notes, confidence values or other undefined keys.
 
@@ -748,6 +829,114 @@ $built
 $custom
 
 Intake content to parse:
+```
+""".trimIndent()
+    }
+
+    private fun buildChineseEstimate(ctx: AiPromptContext, s: AiPromptSelection): String {
+        val built = if (s.builtInFoods) {
+            ctx.builtIns.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- ${foodLineZh(it)}" } ?: NONE_ZH
+        } else NONE_ZH
+        val custom = if (s.customFoods) {
+            ctx.customFoods.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- ${foodLineZh(it)}" } ?: NONE_ZH
+        } else NONE_ZH
+        val date = if (s.currentDate) ctx.todayIso else NONE_ZH
+        return """
+你是外食/堂食份量估算助手。请根据随后提供的堂食、外食、家常菜或无营养标签的饮食描述，估算实际吃下的食物，并严格按以下 JSON 格式输出。这是估算，不是实验室或标签实测值。
+
+【输出要求】
+1. 只输出一个 ```json 代码块，不要包含解释、寒暄或多余文字。
+2. 顶层信封固定为：
+   - "schema_version": 2
+   - "source": 来源简写，如 "restaurant-estimate"、"meal-estimate"、"homemade-estimate"
+   - "expected_kcal": null（估算模式不要填写；只有输入明确给出能量合计时才由标签模式填写）
+   - "records": 摄入数组，至少一条
+
+【单条记录字段】
+- "date" (必填): "YYYY-MM-DD" 合法日期；没有明确日期时，只有上下文给出当前日期才可使用；无法确定填 null。
+- "meal" (必填): 仅限 "breakfast"、"lunch"、"dinner"、"snack"。
+- "food" (必填): 食物或菜品名称，1–60 个字符。
+- "serving" (必填): 实际吃的一份份量描述，1–30 个字符，须包含估算份量，如 "1份（堂食标准份，约650g）"、"1碗（约350ml）"。
+- "servings" (必填): 通常填 "1"；只有用户明确说半份、两份等才用对应份数（0.01–50，最多四位小数）。
+- "kcal" (必填): 每份估算能量，0–5000 kcal，最多两位小数。
+- "protein_g" / "carbs_g" / "fat_g" (必填): 每份估算克数，0–1000 g，最多两位小数。
+- "sodium_mg": 可选；能合理估算时给 0–50000 mg 的数字，无法估算填 null。不要用 0 表示未知。
+- "estimated": 固定 true。
+- "confidence": "low"、"medium" 或 "high"（本次估算可信度）。
+- "note": 可选，最多 280 字符；写清份量假设、主要原料、烹调油/酱汁/饮料是否计入，以及用户的特殊说明；可留空。
+- "time": 可选；仅当输入明确给出进食时间时填 24 小时制 "HH:mm"（如 "12:30"），否则 null；不要根据 meal 猜测。
+
+【估算规则】
+1. 按实际吃下的独立食物或菜品拆条；明确可分的（如“一碗米饭和一个鸡蛋”）拆开。混合菜（盖饭、炒面、汉堡、汤面）没有明确配方时按整份估算一条，不要自行拆原料再重复计算。
+2. 所有营养值均按实际吃下的那一份填写；serving 写清假定的份量，servings 通常为 1。用户说“吃了半份”时 servings 用 0.5，并在 note 说明；不要把整餐合计填成每份值。
+3. 依据常见食谱、餐饮标准份量、烹调方法与食材比例估算；考虑烹调油、糖、酱汁、裹粉、饮料。用户说“少油、没喝汤、只吃一半”等，要按实际调整。
+4. 能量与宏量尽量自洽：蛋白/碳水约 4 kcal/g、脂肪约 9 kcal/g；若差异大，检查烹调油、汁水或酒精等，不必为了相等而强行修改。
+5. 无法可靠估算的必填字段填 null，不要为了通过校验编造具体数值；不要凭空编造餐厅、品牌或配方。
+6. 钠未知时填 null，不能写成 0；所有输出均为估算，不要声称精确或医疗建议。
+7. 只输出以上字段，不添加其他键。不要填写 expected_kcal。
+
+【当前上下文】
+- 当前日期: $date
+- 内置参考食物（名称｜每份份量｜每份营养；仅作参考，不是必须使用）:
+$built
+- 自定义食物（名称｜每份份量｜每份营养；仅作参考）:
+$custom
+
+以下是需要估算的饮食内容：
+```
+""".trimIndent()
+    }
+
+    private fun buildEnglishEstimate(ctx: AiPromptContext, s: AiPromptSelection): String {
+        val built = if (s.builtInFoods) {
+            ctx.builtIns.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- ${foodLineEn(it)}" } ?: NONE_EN
+        } else NONE_EN
+        val custom = if (s.customFoods) {
+            ctx.customFoods.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- ${foodLineEn(it)}" } ?: NONE_EN
+        } else NONE_EN
+        val date = if (s.currentDate) ctx.todayIso else NONE_EN
+        return """
+You are a meal-estimation assistant for restaurant, takeout and untagged home foods. From the food description supplied below, estimate the food actually eaten and return JSON in the exact format specified. These are estimates, not measured label values.
+
+[Output]
+1. Output only one ```json fenced code block with no explanation, greeting or extra text.
+2. The top-level envelope is:
+   - "schema_version": 2
+   - "source": a short label such as "restaurant-estimate", "meal-estimate" or "homemade-estimate"
+   - "expected_kcal": null (estimate mode never fills this; only label mode may copy an explicit total from input)
+   - "records": non-empty array of intake rows
+
+[Fields for each record]
+- "date" (required): valid "YYYY-MM-DD". Use the context date only when the input has no explicit date and the context supplies it; otherwise null. Never guess.
+- "meal" (required): exactly one of "breakfast", "lunch", "dinner", "snack".
+- "food" (required): food or dish name, 1–60 characters.
+- "serving" (required): description of the actual portion eaten, 1–30 characters, including an approximate amount, for example "1 portion (standard restaurant, ~650 g)" or "1 bowl (~350 ml)".
+- "servings" (required): normally "1". Use 0.5 or another 0.01–50 value only when the user explicitly says half, two portions, etc.
+- "kcal" (required): estimated energy per serving, 0–5000 kcal, at most two decimals.
+- "protein_g", "carbs_g", "fat_g" (required): estimated grams per serving, 0–1000 g, at most two decimals.
+- "sodium_mg": optional; a number 0–50000 mg when it can be reasonably estimated, or null when unknown. Never use 0 to mean unknown.
+- "estimated": always true.
+- "confidence": "low", "medium" or "high" for this estimate.
+- "note": optional, at most 280 characters; state portion assumptions, main ingredients, whether cooking oil/sauce/drink is included, and any user-specific adjustment. May be empty.
+- "time": optional "HH:mm" in 24-hour form only when the input explicitly states an eating time; otherwise null. Never infer it from the meal.
+
+[Estimation rules]
+1. Split into one record per consumed food or dish that is clearly separable (for example "a bowl of rice and an egg"). For a mixed dish (rice bowl, fried noodles, burger, noodle soup) without a known recipe, estimate the whole dish as one row; do not invent ingredients and double-count them.
+2. Every nutrient is per serving actually eaten; serving describes the assumed portion and servings is normally 1. If the user says "half", use servings 0.5 and explain in note. Never put the whole-meal total in a per-serving field.
+3. Estimate from common recipes, typical restaurant portions, cooking methods and ingredient proportions. Account for cooking oil, sugar, sauces, batter and drinks. Honour user statements such as "less oil", "did not drink the soup" or "ate half".
+4. Keep energy and macros reasonably consistent: protein and carbs about 4 kcal/g, fat about 9 kcal/g. If they differ noticeably, check oil, juices or alcohol; do not force equality.
+5. Put null for a required value that cannot be reliably estimated; do not invent precise numbers, a restaurant or a brand just to pass validation.
+6. If sodium is unknown, use null, never 0. All values are estimates; do not claim precision or give medical advice.
+7. Emit only the fields above. Do not add other keys. Do not fill expected_kcal.
+
+[Current context]
+- Current date: $date
+- Built-in reference foods (name | serving | nutrition per serving; reference only, not mandatory):
+$built
+- Custom foods (name | serving | nutrition per serving; reference only):
+$custom
+
+Meal description to estimate:
 ```
 """.trimIndent()
     }

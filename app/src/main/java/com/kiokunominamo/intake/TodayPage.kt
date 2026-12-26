@@ -90,6 +90,7 @@ internal fun MainActivity.buildTodayPage(): View {
     val plan = store.loadPlan()
     val total = IntakeMath.summarize(entries)
     val byMeal = IntakeMath.totalsByMeal(entries)
+    val unknownSodiumEntries = IntakeMath.unknownSodiumCount(entries)
 
     // Tonal, full-round day switcher, matching Kioku Ledger's home month switcher.
     val dateRow = FrameLayout(this).apply {
@@ -350,6 +351,16 @@ internal fun MainActivity.buildTodayPage(): View {
         ),
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
     )
+    if (unknownSodiumEntries > 0) {
+        nutrientCard.addView(
+            txt(
+                L.t("sodium_unknown_count", unknownSodiumEntries),
+                TypeRole.BodySmall.size,
+                withAlpha(c.onSecondaryContainer, 0.78f)
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xxs) }
+        )
+    }
     col.addView(nutrientCard, margin(bottom = Space.sectionGap))
 
     // -------- Meals section --------
@@ -501,7 +512,9 @@ private fun MainActivity.confirmCopyPreviousMeal(meal: Meal) {
                     entry.copy(
                         id = 0L,
                         epochDay = targetDay,
-                        createdAt = stamp + index
+                        createdAt = stamp + index,
+                        note = "",
+                        eatenMinute = null
                     )
                 }
                 store.insertEntries(copies)
@@ -522,6 +535,7 @@ private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: In
         else -> floatArrayOf(Shape.XS, Shape.XS, Shape.XS, Shape.XS)
     }
     val title = L.foodName(entry.foodKey, entry.foodName)
+    val timeText = entry.eatenMinute?.let { IntakeRules.formatEatenMinute(it) }
     val serving = L.foodServing(entry.foodKey, entry.serving)
     val scaledAmount = IntakeRules.scaledServingAmount(serving, entry.quantity)
     val multiplier = "×" + formatQuantity(entry.quantity)
@@ -542,11 +556,40 @@ private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: In
         )
         isClickable = true
         isFocusable = true
-        contentDescription = "$title, $amountSummary, ${fmtKcal(entry.total.kcal)} ${L.t("kcal_unit")}"
+        contentDescription = buildString {
+            if (timeText != null) append(timeText).append(", ")
+            append(title).append(", ").append(amountSummary).append(", ")
+            append(fmtKcal(entry.total.kcal)).append(' ').append(L.t("kcal_unit"))
+            if (entry.estimated) append(", ").append(L.t("estimated_tag"))
+        }
         setOnClickListener { openEditIntake(entry.id) }
     }
     val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    textCol.addView(txt(title, TypeRole.BodyLarge.size, c.onSurface, medium = true))
+    val titleRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    if (timeText != null) {
+        titleRow.addView(
+            txt(timeText, TypeRole.LabelMedium.size, c.onSurfaceVariant, heavy = true),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(Space.xs) }
+        )
+    }
+    titleRow.addView(
+        txt(title, TypeRole.BodyLarge.size, c.onSurface, medium = true),
+        LinearLayout.LayoutParams(0, WRAP, 1f)
+    )
+    if (entry.estimated) {
+        titleRow.addView(
+            m3StatusPill(
+                L.t("estimated_tag"),
+                withAlpha(c.onSurface, 0.10f),
+                c.onSurfaceVariant
+            ),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(Space.xs) }
+        )
+    }
+    textCol.addView(titleRow)
     if (scaledText != null) {
         val amountRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -571,6 +614,21 @@ private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: In
                 TypeRole.BodyMedium.size,
                 c.onSurfaceVariant
             ),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
+        )
+    }
+    if (entry.note.isNotBlank()) {
+        textCol.addView(
+            txt(entry.note, TypeRole.BodySmall.size, c.onSurfaceVariant).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xxs) }
+        )
+    }
+    if (!entry.sodiumKnown) {
+        textCol.addView(
+            txt(L.t("sodium_unknown_entry_note"), TypeRole.BodySmall.size, c.onSurfaceVariant),
             LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
         )
     }
