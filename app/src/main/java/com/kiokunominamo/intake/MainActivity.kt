@@ -36,7 +36,7 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN, AI_IMPORT }
+internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN, AI_IMPORT, BARCODE }
 
 internal sealed class ScanStatus {
     data object Idle : ScanStatus()
@@ -78,9 +78,16 @@ class MainActivity : Activity() {
 
     internal var scanImage: Bitmap? = null
     internal var scanStatus: ScanStatus = ScanStatus.Idle
+    internal var barcodeImage: Bitmap? = null
+    internal var barcodeStatus: BarcodeStatus? = null
+    internal var barcodeTargetFoodId: Long? = null
+    internal var barcodeBindingCode: String? = null
+    internal var barcodeBindingFormat: String = ""
     private var captureFile: File? = null
     private var scanGeneration: Int = 0
     private val ocrExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    internal var barcodeGeneration: Int = 0
+    private val barcodeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var pageMotion: ValueAnimator? = null
 
@@ -190,7 +197,11 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         pageMotion?.cancel()
         scanGeneration++
+        barcodeGeneration++
         ocrExecutor.shutdownNow()
+        barcodeExecutor.shutdownNow()
+        barcodeImage?.recycle()
+        barcodeImage = null
         cleanupCaptureFiles()
         store.close()
         super.onDestroy()
@@ -257,6 +268,7 @@ class MainActivity : Activity() {
             Screen.SETTINGS -> buildSettingsPage()
             Screen.SCAN -> buildScanPage()
             Screen.AI_IMPORT -> buildAiImportPage()
+            Screen.BARCODE -> buildBarcodePage()
         }
         page.setBackgroundColor(c.surface)
         contentHost.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -287,7 +299,8 @@ class MainActivity : Activity() {
 
     private fun updateChrome() {
         nav.removeAllViews()
-        val showNav = screen != Screen.EDITOR && screen != Screen.SCAN && screen != Screen.AI_IMPORT
+        val showNav = screen != Screen.EDITOR && screen != Screen.SCAN &&
+            screen != Screen.AI_IMPORT && screen != Screen.BARCODE
         nav.visibility = if (showNav) View.VISIBLE else View.GONE
         nav.setBackgroundColor(c.surfaceContainer)
         nav.setPadding(0, 0, 0, navInset)
@@ -447,6 +460,51 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun startBackupExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "kioku-intake-backup-${LocalDate.now()}.json")
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BACKUP_EXPORT)
+        } catch (e: Exception) {
+            toast(L.t("backup_export_failed"))
+        }
+    }
+
+    internal fun startBackupImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "text/*"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BACKUP_IMPORT)
+        } catch (e: Exception) {
+            toast(L.t("backup_import_error_title"))
+        }
+    }
+
+    internal fun startCsvExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "kioku-intake-analysis-${LocalDate.now()}.csv")
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BACKUP_CSV)
+        } catch (e: Exception) {
+            toast(L.t("backup_export_failed"))
+        }
+    }
+
     /** Launch the system document picker; no storage or camera permission is requested. */
     internal fun startOcrPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -498,6 +556,69 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Barcode-only capture path; it never routes through the OCR worker or ONNX models. */
+    internal fun startBarcodeCapture(targetFoodId: Long? = null) {
+        barcodeTargetFoodId = targetFoodId
+        barcodeBindingCode = null
+        val dir = try {
+            CaptureFileProvider.directory(this)
+        } catch (e: Exception) {
+            toast(L.t("barcode_no_camera"))
+            return
+        }
+        cleanupCaptureFiles()
+        val file = try {
+            File.createTempFile("barcode_", ".jpg", dir)
+        } catch (e: Exception) {
+            toast(L.t("barcode_no_camera"))
+            return
+        }
+        captureFile = file
+        val output = CaptureFileProvider.uriFor(file)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, output)
+            clipData = ClipData.newRawUri("kioku-barcode-capture", output)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BARCODE_CAMERA)
+        } catch (e: Exception) {
+            file.delete()
+            captureFile = null
+            toast(L.t("barcode_no_camera"))
+        }
+    }
+
+    internal fun startBarcodePicker(targetFoodId: Long? = null) {
+        barcodeTargetFoodId = targetFoodId
+        barcodeBindingCode = null
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BARCODE_IMAGE)
+        } catch (e: Exception) {
+            toast(L.t("ocr_no_picker"))
+        }
+    }
+
+    internal fun leaveBarcode() {
+        barcodeGeneration++
+        barcodeImage?.let { if (!it.isRecycled) it.recycle() }
+        barcodeImage = null
+        barcodeStatus = null
+        barcodeTargetFoodId = null
+        barcodeBindingCode = null
+        barcodeBindingFormat = ""
+        cleanupCaptureFiles()
+        screen = Screen.TODAY
+        render(true)
+    }
+
     /** Delete only the app's own OCR capture cache; never touches picked document images. */
     private fun cleanupCaptureFiles(keep: File? = null) {
         try {
@@ -531,6 +652,95 @@ class MainActivity : Activity() {
             }
         } else if (requestCode == REQUEST_AI_FILE && resultCode == RESULT_OK) {
             data?.data?.let { AiImportPage.importFromUri(this, it) }
+        } else if (requestCode == REQUEST_BARCODE_CAMERA) {
+            if (resultCode == RESULT_OK) {
+                val captured = captureFile
+                if (captured != null && captured.isFile) {
+                    startBarcodeDecode(CaptureFileProvider.uriFor(captured))
+                } else {
+                    barcodeTargetFoodId = null
+                    toast(L.t("barcode_no_camera"))
+                }
+            } else {
+                barcodeTargetFoodId = null
+                cleanupCaptureFiles()
+            }
+        } else if (requestCode == REQUEST_BARCODE_IMAGE) {
+            if (resultCode == RESULT_OK) {
+                data?.data?.let { startBarcodeDecode(it) }
+            } else {
+                barcodeTargetFoodId = null
+            }
+        } else if (requestCode == REQUEST_BACKUP_EXPORT && resultCode == RESULT_OK) {
+            data?.data?.let { BackupPage.exportJson(this, it) }
+        } else if (requestCode == REQUEST_BACKUP_CSV && resultCode == RESULT_OK) {
+            data?.data?.let { BackupPage.exportCsv(this, it) }
+        } else if (requestCode == REQUEST_BACKUP_IMPORT && resultCode == RESULT_OK) {
+            data?.data?.let { BackupPage.importJson(this, it) }
+        }
+    }
+
+    /** Pure-Java ZXing decode in the UI process; no OCR worker/ONNX process is started. */
+    internal fun startBarcodeDecode(uri: Uri) {
+        val generation = ++barcodeGeneration
+        barcodeImage?.let { if (!it.isRecycled) it.recycle() }
+        barcodeImage = null
+        barcodeBindingCode = null
+        barcodeBindingFormat = ""
+        barcodeStatus = BarcodeStatus.Decoding
+        screen = Screen.BARCODE
+        render(true)
+        val appContext = applicationContext
+        val targetId = barcodeTargetFoodId
+        barcodeExecutor.submit {
+            try {
+                val bitmap = OcrImages.loadPreview(appContext, uri, maxDim = 1800)
+                val decoded = BarcodeScanner.scan(bitmap)
+                runOnUiThread {
+                    if (generation != barcodeGeneration || isDestroyed) {
+                        bitmap.recycle()
+                        return@runOnUiThread
+                    }
+                    barcodeImage = bitmap
+                    if (decoded == null) {
+                        barcodeStatus = BarcodeStatus.Failed
+                        render(false)
+                        return@runOnUiThread
+                    }
+                    val code = decoded.value
+                    val format = decoded.displayFormat
+                    val target = targetId?.let { store.foodById(it) }
+                    if (target != null) {
+                        when (val bound = store.bindBarcode(target.id, code, format)) {
+                            is BarcodeBindResult.Bound, is BarcodeBindResult.AlreadyOnFood -> {
+                                barcodeTargetFoodId = null
+                                barcodeStatus = BarcodeStatus.Matched(code, format, target)
+                                toast(L.t("barcode_linked"))
+                            }
+                            is BarcodeBindResult.Conflict -> {
+                                barcodeTargetFoodId = null
+                                barcodeStatus = BarcodeStatus.Unmatched(code, format, bound.existingFoodName)
+                            }
+                            BarcodeBindResult.FoodMissing -> {
+                                barcodeTargetFoodId = null
+                                barcodeStatus = BarcodeStatus.Unmatched(code, format, null)
+                            }
+                        }
+                    } else {
+                        val food = store.foodForBarcode(code)
+                        barcodeStatus = if (food != null) BarcodeStatus.Matched(code, format, food)
+                        else BarcodeStatus.Unmatched(code, format, null)
+                    }
+                    render(false)
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    if (generation == barcodeGeneration && !isDestroyed) {
+                        barcodeStatus = BarcodeStatus.Failed
+                        render(false)
+                    }
+                }
+            }
         }
     }
 
@@ -625,6 +835,15 @@ class MainActivity : Activity() {
             Screen.AI_IMPORT -> {
                 leaveAiImport()
             }
+            Screen.BARCODE -> {
+                if (barcodeBindingCode != null) {
+                    barcodeBindingCode = null
+                    barcodeBindingFormat = ""
+                    render(false)
+                } else {
+                    leaveBarcode()
+                }
+            }
             else -> {
                 screen = Screen.TODAY
                 render(true)
@@ -647,12 +866,17 @@ class MainActivity : Activity() {
         const val REQUEST_OCR_IMAGE = 4201
         const val REQUEST_OCR_CAMERA = 4202
         const val REQUEST_AI_FILE = 4203
+        const val REQUEST_BARCODE_CAMERA = 4204
+        const val REQUEST_BARCODE_IMAGE = 4205
+        const val REQUEST_BACKUP_EXPORT = 4210
+        const val REQUEST_BACKUP_CSV = 4211
+        const val REQUEST_BACKUP_IMPORT = 4212
         const val KEY_CAPTURE_FILE = "ocr_capture_file"
     }
 }
 
 internal fun formatQuantity(q: Double): String {
-    val rounded = Math.round(q * 100.0) / 100.0
+    val rounded = Math.round(q * 10_000.0) / 10_000.0
     return if (Math.abs(rounded - Math.round(rounded)) < 0.0001) Math.round(rounded).toString()
-    else String.format(Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
+    else String.format(Locale.US, "%.4f", rounded).trimEnd('0').trimEnd('.')
 }

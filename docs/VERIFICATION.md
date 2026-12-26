@@ -2,6 +2,26 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.8.0 · 条码闭环/单位克重/软归档/钠计划/本地备份
+
+最终产物：**`KiokuIntake-0.8.0.apk`，51,463,453 bytes**，SHA-256 `88D5EE362F4473E5FFB455FD683FC805CE99A9173638460A281AB2A6B3831F0C`；versionCode10 / versionName0.8.0；v2/v3通过；`aapt2 dump permissions`仅package行（零权限）。DB schema **2→3**。
+
+### 自动检查
+
+- shared29；domain **101 passed**（新增条码/常用单位/目标克重反算/4位份量/计划钠/备份JSON-CSV）；OCR386；i18n **332/332**；M3E **30 files**、每页唯一hero（含BarcodePage）、45 Rounded、零权限；icons42、资产与diff检查通过。
+- 覆盖：`quantityForAmount(35g/100g=0.35, 35g/150g=0.2333)`；1勺15ml/250ml=0.06可用（最小值降为0.01份）；FoodUnit 1..20字符/0.01..10000/g·ml；计划钠空/1500.5/范围/格式；Backup JSON含archived/barcodes/units/plan钠/entries完整round-trip、非法schema/坏JSON/悬挂条码/坏meal拒绝；CSV BOM/header/daily/entry/引号逗号转义。
+
+### 最终APK Android17模拟器实测（v0.7.1数据升级）
+
+- 覆盖安装保留上版Oats 134kcal（Dec26）与1scoop/条码/计划等后续数据；`foods.archived`、`food_barcodes`、`food_units`、`plan.sodium_mg`迁移成功无崩溃。
+- **纯ZXing条码**：Home Meals行「Scan barcode to log」→系统相机→无条码→失败页；相册选R013→**6977111933364 / EAN-13**；进程表始终只有主进程，无`:ocr`。未命中→Link to a food→搜索/选择Milk→绑定；命中页显示Milk每份营养、`Linked barcodes(1)`、移除/再添条码、Log this food；`Log this food`进入已选Milk编辑器。`food_barcodes.code UNIQUE`，同一食物多码、一码一食物。截图`v080_barcode_*.png`。
+- 条码关联/移除与绑定后页面可用；OCR扫码自动绑定与冲突提示由代码+纯逻辑覆盖（未在实机跑OCR全流程）。
+- **克重/单位**：Milk每份250ml→Target amount输入100→倍率自动0.4；添加`1scoop=15ml`并显示chip（可从`v080_editor_units_added.png`看到）；1scoop目标15ml可反算0.06份；单位只接受与份量同基准。输入低于0.01或高于50份目标时清空份数并由保存校验阻断。
+- **计划钠**：Plan页留空时显示2,000mg general-adult参考；填1500保存→Home显示`Daily limit`、`2.8 / 1,500 mg`与`Daily ceiling set in Plan…`；改回空值逻辑回归为2,000参考（单测）。截图`v080_plan.png`、`v080_home_planlimit.png`。
+- **软归档/快照**：自定义食物删除按钮改为archive图标/文案；Store改为archived=1，历史entries本来就是完整快照、汇总只读entries。未在模拟器创建自定义食物做整条归档UI回归（纯代码/查询路径）。
+- **SAF JSON/CSV**：Settings→Data & backup→Export JSON backup→SAF保存`kioku-intake-backup-2026-12-26.json`（4484 bytes），内容含Oats/条码/1scoop/archived/plan1500；Export CSV analysis同一SAF写路径+daily/entry测试。随后Import JSON backup→确认`24 foods,1 intake,1 barcodes,1 common units`→Replace and import→`Backup imported / Restored 24 foods and 1 intake entries`→Home仍134kcal/3.9/21.4/2.8/`Daily limit 1,500`。截图`v080_backup_*.png`、`v080_after_backup_restore.xml`。
+- **实体PLZ110**：`install -r`成功 `versionCode9/0.7.1→10/0.8.0`（lastUpdateTime 2026-12-26 10:10:16，保留数据），当前打开12月25日仍显示原134kcal与3.9/21.4/2.8；等宽TONAL按钮、Meals行扫码入口/复制按钮实机确认；截图`v080_plz110_home.png`。未在真机执行绑定/备份写操作，避免改真实数据。
+
 ## v0.7.1 · Home 打磨（按钮/精度/钠参考/空餐次/克重）
 
 最终产物：**`KiokuIntake-0.7.1.apk`，51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；versionCode9 / versionName0.7.1；v2/v3签名通过、`aapt2 dump permissions`仅package（零权限）。本轮无DB schema或依赖变化。

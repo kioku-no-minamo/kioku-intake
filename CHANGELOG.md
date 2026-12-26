@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.8.0 · 2026-12-26
+
+### 条码闭环（入库 + 纯 ZXing）
+
+- SQLite schema **2→3**：新增 `food_barcodes(id, food_id, code UNIQUE, format, created_at)`、`food_units(...)`、`foods.archived`、`plan.sodium_mg`；只ALTER/新建表，不丢旧数据。一份食物可绑多个条码，一个条码只属于一份有效食物；归档食物不参与条码匹配。
+- OCR结果页识别到条码时显示「已关联/未关联」；保存为自定义食物会自动绑定该条码（冲突时保留原绑定并提示）。纯ZXing入口「Scan barcode to log」放在Home Meals标题行；走系统相机或相册，仅在本进程用ZXing，**不启动 :ocr / ONNX进程**（实测进程表只有主进程）。命中食物→展示每份营养→「Log this food」进入已选食物编辑器；未命中→选择食物绑定（24内置+自定义，可搜索）；命中页可增删该食物全部条码（支持换包装多码）。
+
+### 直接克重、常用单位与复制上一餐
+
+- 编辑器新增「Target amount (g/ml)」：从份量文字解析每份g/ml，输入目标量自动反算倍率；`IntakeRules.quantityForAmount`四舍五入四位小数。份量精度由2位扩到4位，最小值由0.25份下调到0.01份（使1勺15ml等小单位可用）；输入超出0.01–50范围时清空份数，保存仍拒绝非法值。
+- 食物可配置多个「常用单位」（label+amount+同基准g/ml），点击chip直接设为目标量，如 `1scoop = 15 ml`；编辑器「Manage common units」可增删（仅对可解析g/ml的份量显示）。同名拒绝，非法值校验。
+- Home每个餐次的复制按钮会找**更早日期里最近一次同餐次**的记录（如昨日早餐），确认后把全部条目以快照方式写入当前日期/餐次；现有记录保留。空餐次单行卡与非空餐次头部都有复制与直达`+`。
+
+### 快照与软归档
+
+- 摄入原本已在写入时保存名称/份量/数量/每份五项营养（`entries`快照，汇总只读entries），本轮明确保持并回归；编辑/归档食物不回写历史。
+- 自定义食物删除改为**软归档**：`archived=1`，从`foods()`/编辑器/AI上下文/条码匹配隐藏，数据与条码/常用单位保留用于历史、备份；UI文案/图标改为Archive。旧schema自动`archived=0`。
+
+### 钠上限进入计划
+
+- `DailyPlan`新增可选`sodiumLimitMg:Double?=null`，`plan.sodium_mg`可空列；计划页新增「Daily sodium limit (mg, optional)」留空=一般成人2,000mg参考，填写1–50000mg（最多两位）存为个人上限。Home Sodium行自动使用计划上限，胶囊变「Daily limit」、注记说明来自计划、进度条按该上限；未设仍显示参考上限。不改每日热量/宏量逻辑。
+
+### 免权限本地备份与CSV
+
+- Settings新增「Data & backup · Local」：SAF `CREATE_DOCUMENT` 导出JSON、`OPEN_DOCUMENT` 导入JSON、导出CSV；全程零存储权限。
+- JSON v1 完整包含计划（含钠上限）、全部食物（含archived）、条码、常用单位、摄入快照（含时间/数量/五项单位营养）。导入严格解析+校验（schema、范围、引用完整性），确认后单事务清空并恢复全部；失败回滚。实测导出→导入恢复后24食物/1摄入/1条码/1单位仍在，Home与钠上限保持。
+- CSV：UTF-8 BOM、CRLF、`record_type`列；`daily`逐日汇总+`entry`逐条实际摄入合计行，含名称/份量/数量/时间；引号/逗号转义有纯测试。
+
+### 验证 / 产物
+
+- 最终 `KiokuIntake-0.8.0.apk`：**51,463,453 bytes**，SHA-256 `88D5EE362F4473E5FFB455FD683FC805CE99A9173638460A281AB2A6B3831F0C`；versionCode10；v2/v3通过；`aapt2 dump permissions`仅package行（零权限）。
+- 测试：shared29、domain **101 passed**（新增条码/单位/克重/钠计划/备份/CSV）、OCR386、i18n **332/332**、M3E **30 Kotlin files**/45 Rounded/零权限、icons42、资产/diff检查通过。
+- Android17模拟器实测：schema2→3升级保留134kcal数据；R013真实条码纯ZXing解码6977111933364/EAN-13，未启动ocr进程；绑定Milk→命中页→Log进入编辑器；Milk输入100ml→0.4份；加1scoop=15ml并显示chip；计划设1500→Home「Daily limit 2.8 / 1,500 mg」；SAF导出JSON(4484B)→导入确认→恢复成功。截图`shots/v080_*.png`。
+
+### 本版未纳入（记录于 docs/ROADMAP.md）
+
+- 组合餐/食谱模板、原生Canvas趋势页、体重/饮水、OCR的kJ↔kcal/基准/NRV反算、Ledger双向Intent、桌面Widget/QS磁贴、本地餐次提醒、按星期目标及默认隐藏的纤维/糖/饱和脂肪字段。这些是后续阶段，不在v0.8.0半成品上线。
+
 ## v0.7.1 · 2026-12-26
 
 ### Home 视觉权重与快捷入口

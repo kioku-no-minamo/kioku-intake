@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.7.1`，versionCode 9。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.8.0`，versionCode 10。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -19,6 +19,9 @@
 | `IntakeStore.kt` | `SQLiteOpenHelper` 持久化、自定义食物 CRUD、摄入 upsert、计划、`IntakeSettings` |
 | `AiImport.kt` | 纯Kotlin AI摄入协议：严格JSON、宽松信封、逐字段校验/编辑重验、对账/重复、双语Prompt builder |
 | `AiImportPage.kt` | Settings AI区块、Prompt上下文弹窗、AI草稿预览/选择/编辑/补全/确认与事务入库 |
+| `BarcodePage.kt` | 纯ZXing条码页：命中/未命中/失败三态、食物绑定搜索、多条码增删、直达已选食物编辑器 |
+| `Backup.kt` | 纯Kotlin完整JSON备份编解码与CSV分析表（逐日汇总+逐条合计） |
+| `BackupPage.kt` | Settings数据区块、SAF JSON导出/导入、CSV导出、恢复确认/回滚提示 |
 | `AppTheme.kt` | 共享 `ThemeResolver` 的 Android 桥；API 31+ 读取 system Dynamic Color |
 | `Motion.kt`、`SpringValue.kt` | 从 Ledger 适配的薄 Android 动效层；曲线/token 全部来自 `shared` |
 | `UiKit.kt` | `txt`（TypeRole）、字体回退链、形状/ripple/corner helpers、`BarView`、`ToggleView`、M3E 按钮 / chip / connected group / section header / full-round field |
@@ -48,21 +51,23 @@
 - `AiImportPage`：Prompt弹窗三上下文开关；唯一hero计数；可导入默认all selected、逐行ToggleView/全选/清空；待补全逐条原因与同一编辑表单；`MdDialog`支持内容显式高度，使10字段编辑表单在固定高度ScrollView内可滚动、Save/Cancel固定。确认后`IntakeStore.insertEntries`在单事务逐条插入，失败回滚；成功清草稿回Home（优先今天，否则首日）并弹条数。无自动备份/导入历史；session仅Activity内存。
 - `AiPrompt`按`L.lang`生成中/英文提示词，只注入用户选的当前日期、24条内置参考与可选自定义食物名称/每份营养；枚举食物营养为估算，提示词禁止编造日期/餐次并要求不确定填null。完整协议与隐私边界见 [AI_IMPORT.md](AI_IMPORT.md)。
 
-## 数据模型与 SQLite（schema 2）
+## 数据模型与 SQLite（schema 3）
 
 `kioku-intake.db`：
 
-- `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat, sodium)`：`sodium` 为每份钠 mg（NOT NULL DEFAULT 0）。首次创建写入24条内置食物及其估算钠；自定义食物可编辑。
+- `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat, sodium, archived)`：v0.8新增`archived`；自定义食物删除变为软归档（`archived=1`），`foods()`默认过滤但历史/备份保留。
+- `food_barcodes(id, food_id, code UNIQUE, format, created_at)`：一食物多条码、一条码仅一个有效食物；`food_units(id, food_id, label, amount, unit, sort_order)`：常用换算单位，unit仅g/ml。
 - `entries(..., unit_fat, unit_sodium, created_at)`：v0.6新增 `unit_sodium` mg快照。`Nutrition` 新增 `sodiumMg:Double=0`，`scaled/plus/minus/summarize/totalsByMeal/isZero` 都包含钠。`IntakeEntry.total = unit × quantity` 仍不落库。
 - `DB_VERSION=2`；`onUpgrade` 对旧schema1仅 `ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT 0`，不删数据、按 built_in_key 回填24条内置钠；旧自定义食物/旧摄入快照没有钠历史，保持中性的0 mg。迁移已在模拟器 v0.5→v0.6 实测：既有70kcal Egg摄入保留，Today 70→加新Egg后140kcal、钠总量71mg。
-- `plan(id=1, kcal, protein, carbs, fat)`：首次创建写入 `DailyPlan.DEFAULT = 2000/100/250/65`。
+- `plan(id=1, kcal, protein, carbs, fat, sodium_mg)`：v0.8新增可空`sodium_mg`；`DailyPlan.sodiumLimitMg=null`沿用一般成人2,000mg参考，填写1–50000mg则Home Sodium采用个人上限。
 
 写入约束：
 
-- 摄入份量 `IntakeRules.parseQuantity`：0.25–50，最多两位小数，折叠全角数字/句点/符号。
+- 摄入份量 `IntakeRules.parseQuantity`：0.01–50，最多四位小数，折叠全角数字/句点/符号；`quantityForAmount`用于目标g/ml反算，`scaledServingAmount`解析每份打印量，`validateFoodUnit`校验常用单位。
 - 自定义食物：name 1–60、serving 1–30 字符；kcal 0–5000；每个宏量 0–1000 g；kcal/宏量最多两位小数。
 - 计划：kcal 整数 1–20000；宏量 0–2000 g，最多一位小数。
-- `deleteCustomFood(id)` 只删 `built_in_key IS NULL` 的行，不级联删除摄入；因此快照保留。
+- `deleteCustomFood(id)` 只作用于 `built_in_key IS NULL` 的自定义食物，不级联删除摄入；因此快照保留。
+- v0.8 `deleteCustomFood` 实现为自定义食物软归档；`IntakeStore.replaceAll(payload)`在单事务内替换 foods/barcodes/units/entries/plan，失败回滚。
 - 输入在领域层校验；UI 映射 `IntakeError` 为事实型本地化错误，不写入非法值。
 
 偏好单独存 `SharedPreferences("kioku-intake")`：`theme_preset`、`dynamic_color`（默认 true）、`color_mode`（默认 system）、`amoled_dark`（默认 false）、`language`（system/zh/en）。不进入摄入数据。

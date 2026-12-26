@@ -152,7 +152,7 @@ internal fun MainActivity.buildFoodsPage(): View {
             )
             row.addView(
                 iconButton(
-                    R.drawable.ic_delete,
+                    R.drawable.ic_archive,
                     L.t("a11y_delete_food_format", title),
                     c.error
                 ) { confirmDeleteCustomFood(food) },

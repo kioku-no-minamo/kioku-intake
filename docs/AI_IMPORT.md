@@ -96,7 +96,7 @@ JSON；Kioku Intake 本地负责提取信封、逐条校验、草稿预览，经
 | `meal` | 仅 `breakfast` / `lunch` / `dinner` / `snack`（trim 后不区分大小写） |
 | `food` | trim 后 1–60 字符 |
 | `serving` | trim 后 1–30 字符 |
-| `servings` | 复用 `IntakeRules.parseQuantity`：0.25–50，最多两位小数 |
+| `servings` | 复用 `IntakeRules.parseQuantity`：0.01–50，最多四位小数（支持反算克重/小单位） |
 | `kcal` | 每份 0–5000，最多两位小数（沿用自定义食物规则） |
 | `protein_g` / `carbs_g` / `fat_g` | 每份各 0–1000 g，最多两位小数 |
 | `sodium_mg` | 每份 0–50000 mg，最多两位小数 |

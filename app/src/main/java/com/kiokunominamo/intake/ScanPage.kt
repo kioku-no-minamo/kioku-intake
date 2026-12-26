@@ -209,6 +209,23 @@ internal fun MainActivity.buildScanPage(): View {
                     ).apply { setPadding(0, dp(Space.xs), 0, 0) },
                     LinearLayout.LayoutParams(MATCH, WRAP)
                 )
+                val linkedFood = store.foodForBarcode(barcode.value)
+                barcodeCard.addView(
+                    txt(
+                        if (linkedFood != null) {
+                            L.t(
+                                "ocr_barcode_linked_format",
+                                L.foodName(linkedFood.builtInKey, linkedFood.name)
+                            )
+                        } else {
+                            L.t("ocr_barcode_unlinked")
+                        },
+                        TypeRole.BodySmall.size,
+                        if (linkedFood != null) c.primary else c.onSurfaceVariant,
+                        medium = true
+                    ).apply { setPadding(0, dp(Space.xs), 0, 0) },
+                    LinearLayout.LayoutParams(MATCH, WRAP)
+                )
             } else {
                 barcodeCard.addView(
                     txt(L.t("ocr_barcode_none"), TypeRole.BodyMedium.size, c.onSurfaceVariant).apply {
@@ -308,7 +325,18 @@ internal fun MainActivity.buildScanPage(): View {
                         try {
                             val id = store.saveCustomFood(result.value)
                             val saved = store.foodById(id) ?: result.value.copy(id = id)
-                            toast(L.t("ocr_food_saved"))
+                            val scannedBarcode = status.barcode
+                            if (scannedBarcode == null) {
+                                toast(L.t("ocr_food_saved"))
+                            } else {
+                                when (val bound = store.bindBarcode(id, scannedBarcode.value, scannedBarcode.displayFormat)) {
+                                    is BarcodeBindResult.Bound, is BarcodeBindResult.AlreadyOnFood ->
+                                        toast(L.t("ocr_food_saved_barcode"))
+                                    is BarcodeBindResult.Conflict ->
+                                        toast(L.t("ocr_food_saved_barcode_conflict", bound.existingFoodName))
+                                    BarcodeBindResult.FoodMissing -> toast(L.t("ocr_food_saved"))
+                                }
+                            }
                             openEditorWithRecognizedFood(saved)
                         } catch (e: Exception) {
                             error.text = e.message ?: L.t("ocr_error_recognition")

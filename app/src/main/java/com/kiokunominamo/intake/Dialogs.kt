@@ -23,10 +23,13 @@ internal fun intakeErrorText(error: IntakeError): String = when (error) {
     IntakeError.PLAN_PROTEIN_FORMAT, IntakeError.PLAN_PROTEIN_OUT_OF_RANGE,
     IntakeError.PLAN_CARBS_FORMAT, IntakeError.PLAN_CARBS_OUT_OF_RANGE,
     IntakeError.PLAN_FAT_FORMAT, IntakeError.PLAN_FAT_OUT_OF_RANGE -> L.t("error_plan_macro")
+    IntakeError.PLAN_SODIUM_FORMAT, IntakeError.PLAN_SODIUM_OUT_OF_RANGE -> L.t("error_plan_sodium")
     IntakeError.FOOD_NAME_BLANK, IntakeError.FOOD_NAME_TOO_LONG -> L.t("error_food_name")
     IntakeError.FOOD_SERVING_BLANK, IntakeError.FOOD_SERVING_TOO_LONG -> L.t("error_food_serving")
     IntakeError.FOOD_KCAL_FORMAT, IntakeError.FOOD_KCAL_OUT_OF_RANGE -> L.t("error_food_energy")
     IntakeError.FOOD_SODIUM_FORMAT, IntakeError.FOOD_SODIUM_OUT_OF_RANGE -> L.t("error_food_sodium")
+    IntakeError.FOOD_UNIT_LABEL -> L.t("error_unit_label")
+    IntakeError.FOOD_UNIT_AMOUNT_FORMAT, IntakeError.FOOD_UNIT_AMOUNT_OUT_OF_RANGE -> L.t("error_unit_amount")
     else -> L.t("error_food_macro")
 }
 

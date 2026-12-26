@@ -302,7 +302,8 @@ internal fun MainActivity.buildTodayPage(): View {
         sodiumDivider,
         LinearLayout.LayoutParams(MATCH, dp(1f)).apply { topMargin = dp(Space.l) }
     )
-    val sodiumReference = IntakeRules.SODIUM_DAILY_REFERENCE_MG
+    val customSodiumLimit = plan.sodiumLimitMg
+    val sodiumReference = customSodiumLimit ?: IntakeRules.SODIUM_DAILY_REFERENCE_MG
     val sodiumLine = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -313,7 +314,7 @@ internal fun MainActivity.buildTodayPage(): View {
     )
     sodiumLine.addView(
         m3StatusPill(
-            L.t("sodium_upper_limit_tag"),
+            L.t(if (customSodiumLimit != null) "sodium_plan_limit_tag" else "sodium_upper_limit_tag"),
             withAlpha(c.onSecondaryContainer, 0.12f),
             c.onSecondaryContainer
         ),
@@ -343,7 +344,7 @@ internal fun MainActivity.buildTodayPage(): View {
     )
     nutrientCard.addView(
         txt(
-            L.t("sodium_reference_note"),
+            L.t(if (customSodiumLimit != null) "sodium_plan_limit_note" else "sodium_reference_note"),
             TypeRole.BodySmall.size,
             withAlpha(c.onSecondaryContainer, 0.78f)
         ),
@@ -352,10 +353,28 @@ internal fun MainActivity.buildTodayPage(): View {
     col.addView(nutrientCard, margin(bottom = Space.sectionGap))
 
     // -------- Meals section --------
-    col.addView(
-        m3SectionHeader(L.t("meals"), L.entriesCount(entries.size), c),
-        margin(bottom = Space.m)
+    val mealsHeader = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    mealsHeader.addView(
+        View(this).apply { background = roundBg(c.primary, Shape.FULL) },
+        LinearLayout.LayoutParams(dp(Size.sectionMarkW), dp(Size.sectionMarkH))
     )
+    mealsHeader.addView(
+        txt(L.t("meals"), TypeRole.TitleLarge.size, c.onSurface, heavy = true),
+        LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(Space.m) }
+    )
+    mealsHeader.addView(
+        txt(L.entriesCount(entries.size), TypeRole.BodyMedium.size, c.onSurfaceVariant)
+    )
+    mealsHeader.addView(
+        m3Button(L.t("barcode_home_action"), ButtonStyle.TEXT, c, R.drawable.ic_barcode) {
+            startBarcodeCapture()
+        },
+        LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(Space.xs) }
+    )
+    col.addView(mealsHeader, margin(bottom = Space.xs))
     for ((mealIndex, meal) in Meal.entries.withIndex()) {
         val mealEntries = entries.filter { it.meal == meal }
         val mealTotal = byMeal[meal] ?: Nutrition.ZERO
@@ -385,6 +404,14 @@ internal fun MainActivity.buildTodayPage(): View {
             compact.addView(
                 txt(L.t("no_entries"), TypeRole.BodyMedium.size, c.onSurfaceVariant),
                 LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(Space.xs) }
+            )
+            compact.addView(
+                iconButton(
+                    R.drawable.ic_copy,
+                    L.t("meal_copy_a11y_format", mealLabel),
+                    c.onSurfaceVariant
+                ) { confirmCopyPreviousMeal(meal) },
+                LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
             )
             compact.addView(
                 iconButton(
@@ -420,6 +447,16 @@ internal fun MainActivity.buildTodayPage(): View {
         )
         head.addView(
             iconButton(
+                R.drawable.ic_copy,
+                L.t("meal_copy_a11y_format", mealLabel),
+                c.onSurfaceVariant
+            ) { confirmCopyPreviousMeal(meal) },
+            LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin)).apply {
+                marginStart = dp(Space.xs)
+            }
+        )
+        head.addView(
+            iconButton(
                 R.drawable.ic_add,
                 L.t("a11y_add_meal_format", mealLabel),
                 c.primary
@@ -440,6 +477,41 @@ internal fun MainActivity.buildTodayPage(): View {
         col.addView(card, margin(bottom = mealBottom))
     }
     return scroll
+}
+
+/** Copies the most recent earlier day's entries for one meal into the selected day. */
+private fun MainActivity.confirmCopyPreviousMeal(meal: Meal) {
+    val targetDay = selectedEpochDay
+    val byDay = store.allEntries()
+        .filter { it.meal == meal && it.epochDay < targetDay }
+        .groupBy { it.epochDay }
+    val previous = byDay.maxByOrNull { it.key } ?: run {
+        toast(L.t("meal_copy_none", L.mealLabel(meal)))
+        return
+    }
+    val source = previous.value
+    MdDialog(this, c)
+        .title(L.t("meal_copy_title", L.mealLabel(meal)))
+        .body(L.t("meal_copy_body", source.size, displayDate(previous.key)))
+        .negative(L.t("cancel"))
+        .positive(L.t("meal_copy_action")) {
+            try {
+                val stamp = System.currentTimeMillis()
+                val copies = source.mapIndexed { index, entry ->
+                    entry.copy(
+                        id = 0L,
+                        epochDay = targetDay,
+                        createdAt = stamp + index
+                    )
+                }
+                store.insertEntries(copies)
+                toast(L.t("meal_copy_done", copies.size))
+                render(false)
+            } catch (e: Exception) {
+                toast(L.t("meal_copy_failed"))
+            }
+        }
+        .show()
 }
 
 private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: Int): View {

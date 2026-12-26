@@ -120,6 +120,23 @@ internal fun MainActivity.buildPlanPage(): View {
         macroRow.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
     }
     macroCard.addView(macroRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) })
+    macroCard.addView(
+        txt(
+            if (plan.sodiumLimitMg != null) {
+                L.t("sodium_plan_summary_format", fmtGrams(plan.sodiumLimitMg)) + " · " +
+                    L.t("sodium_plan_custom_tag")
+            } else {
+                L.t(
+                    "sodium_plan_default_format",
+                    fmtWhole(IntakeRules.SODIUM_DAILY_REFERENCE_MG.toInt())
+                )
+            },
+            TypeRole.BodyMedium.size,
+            c.onTertiaryContainer,
+            medium = true
+        ),
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+    )
     col.addView(macroCard, margin(bottom = Space.m))
     col.addView(
         txt(L.t("plan_hint"), TypeRole.BodyMedium.size, c.onSurfaceVariant),
@@ -140,6 +157,12 @@ internal fun MainActivity.buildPlanPage(): View {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
     val fatField = fullRoundField(c, text = formatQuantity(plan.fatG), hintText = "0",
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+    val sodiumField = fullRoundField(
+        c,
+        text = plan.sodiumLimitMg?.let { formatQuantity(it) } ?: "",
+        hintText = L.t("plan_sodium_hint"),
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    )
 
     fun addField(labelKey: String, field: android.widget.EditText, first: Boolean = false) {
         formCard.addView(
@@ -155,6 +178,7 @@ internal fun MainActivity.buildPlanPage(): View {
     addField("protein_g", proteinField)
     addField("carbs_g", carbsField)
     addField("fat_g", fatField)
+    addField("plan_sodium_label", sodiumField)
     val error = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
         visibility = View.GONE
         setPadding(0, dp(Space.s), 0, 0)
@@ -168,7 +192,8 @@ internal fun MainActivity.buildPlanPage(): View {
                 kcalField.text.toString(),
                 proteinField.text.toString(),
                 carbsField.text.toString(),
-                fatField.text.toString()
+                fatField.text.toString(),
+                sodiumField.text.toString()
             )
         ) {
             is IntakeResult.Valid -> {

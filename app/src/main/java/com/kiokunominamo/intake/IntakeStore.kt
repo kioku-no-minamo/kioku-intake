@@ -30,7 +30,8 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 "protein REAL NOT NULL," +
                 "carbs REAL NOT NULL," +
                 "fat REAL NOT NULL," +
-                "sodium REAL NOT NULL DEFAULT 0)"
+                "sodium REAL NOT NULL DEFAULT 0," +
+                "archived INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL(
             "CREATE TABLE entries (" +
@@ -51,12 +52,32 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         )
         db.execSQL("CREATE INDEX idx_entries_day ON entries(epoch_day)")
         db.execSQL(
+            "CREATE TABLE food_barcodes (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "food_id INTEGER NOT NULL," +
+                "code TEXT NOT NULL UNIQUE," +
+                "format TEXT NOT NULL," +
+                "created_at INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE INDEX idx_barcodes_food ON food_barcodes(food_id)")
+        db.execSQL(
+            "CREATE TABLE food_units (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "food_id INTEGER NOT NULL," +
+                "label TEXT NOT NULL," +
+                "amount REAL NOT NULL," +
+                "unit TEXT NOT NULL," +
+                "sort_order INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execSQL("CREATE INDEX idx_food_units_food ON food_units(food_id)")
+        db.execSQL(
             "CREATE TABLE plan (" +
                 "id INTEGER PRIMARY KEY CHECK(id = 1)," +
                 "kcal INTEGER NOT NULL," +
                 "protein REAL NOT NULL," +
                 "carbs REAL NOT NULL," +
-                "fat REAL NOT NULL)"
+                "fat REAL NOT NULL," +
+                "sodium_mg REAL)"
         )
         for (food in SeedFoods.all) insertFoodRow(db, food)
         val plan = DailyPlan.DEFAULT
@@ -68,6 +89,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 put("protein", plan.proteinG)
                 put("carbs", plan.carbsG)
                 put("fat", plan.fatG)
+                if (plan.sodiumLimitMg == null) putNull("sodium_mg") else put("sodium_mg", plan.sodiumLimitMg)
             }
         )
     }
@@ -83,6 +105,29 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 db.update("foods", values, "built_in_key = ?", arrayOf(food.builtInKey))
             }
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE foods ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE plan ADD COLUMN sodium_mg REAL")
+            db.execSQL(
+                "CREATE TABLE food_barcodes (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "food_id INTEGER NOT NULL," +
+                    "code TEXT NOT NULL UNIQUE," +
+                    "format TEXT NOT NULL," +
+                    "created_at INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX idx_barcodes_food ON food_barcodes(food_id)")
+            db.execSQL(
+                "CREATE TABLE food_units (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "food_id INTEGER NOT NULL," +
+                    "label TEXT NOT NULL," +
+                    "amount REAL NOT NULL," +
+                    "unit TEXT NOT NULL," +
+                    "sort_order INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execSQL("CREATE INDEX idx_food_units_food ON food_units(food_id)")
+        }
     }
 
     private fun insertFoodRow(db: SQLiteDatabase, food: Food): Long =
@@ -96,6 +141,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         put("carbs", food.unit.carbsG)
         put("fat", food.unit.fatG)
         put("sodium", food.unit.sodiumMg)
+        put("archived", if (food.archived) 1 else 0)
     }
 
     private fun foodFromCursor(c: Cursor): Food = Food(
@@ -109,13 +155,14 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             carbsG = c.getDouble(c.getColumnIndexOrThrow("carbs")),
             fatG = c.getDouble(c.getColumnIndexOrThrow("fat")),
             sodiumMg = c.getDouble(c.getColumnIndexOrThrow("sodium"))
-        )
+        ),
+        archived = c.getInt(c.getColumnIndexOrThrow("archived")) != 0
     )
 
-    fun foods(): List<Food> {
+    fun foods(includeArchived: Boolean = false): List<Food> {
         val out = ArrayList<Food>()
         readableDatabase.query(
-            "foods", null, null, null, null, null,
+            "foods", null, if (includeArchived) null else "archived = 0", null, null, null,
             "CASE WHEN built_in_key IS NULL THEN 1 ELSE 0 END, id"
         ).use { c ->
             while (c.moveToNext()) out.add(foodFromCursor(c))
@@ -146,8 +193,124 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     }
 
     /** Deletes only a custom food. Logged entries intentionally keep their snapshot. */
-    fun deleteCustomFood(id: Long): Int =
-        writableDatabase.delete("foods", "id = ? AND built_in_key IS NULL", arrayOf(id.toString()))
+    /** Soft-archives a custom food: hidden from the library, history/backup links stay intact. */
+    fun deleteCustomFood(id: Long): Int = writableDatabase.update(
+        "foods",
+        ContentValues().apply { put("archived", 1) },
+        "id = ? AND built_in_key IS NULL AND archived = 0",
+        arrayOf(id.toString())
+    )
+
+    fun barcodesForFood(foodId: Long): List<FoodBarcode> {
+        val out = ArrayList<FoodBarcode>()
+        readableDatabase.query(
+            "food_barcodes", null, "food_id = ?", arrayOf(foodId.toString()),
+            null, null, "created_at ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(
+                FoodBarcode(
+                    id = c.getLong(c.getColumnIndexOrThrow("id")),
+                    foodId = c.getLong(c.getColumnIndexOrThrow("food_id")),
+                    code = c.getString(c.getColumnIndexOrThrow("code")),
+                    format = c.getString(c.getColumnIndexOrThrow("format")),
+                    createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                )
+            )
+        }
+        return out
+    }
+
+    /** Looks up an active food by exact product barcode; archived foods are not matched. */
+    fun foodForBarcode(code: String): Food? {
+        val clean = code.trim()
+        if (clean.isEmpty()) return null
+        readableDatabase.rawQuery(
+            "SELECT f.* FROM foods f JOIN food_barcodes b ON b.food_id = f.id " +
+                "WHERE b.code = ? AND f.archived = 0 LIMIT 1",
+            arrayOf(clean)
+        ).use { c -> return if (c.moveToFirst()) foodFromCursor(c) else null }
+    }
+
+    /** Binds a barcode to a food; one code belongs to exactly one active food, one food has many. */
+    fun bindBarcode(foodId: Long, code: String, format: String): BarcodeBindResult {
+        val clean = code.trim()
+        val food = foodById(foodId)
+        if (clean.isEmpty() || clean.length > 64 || food == null || food.archived) {
+            return BarcodeBindResult.FoodMissing
+        }
+        val existing = readableDatabase.query(
+            "food_barcodes", null, "code = ?", arrayOf(clean), null, null, null
+        ).use { c ->
+            if (c.moveToFirst()) FoodBarcode(
+                id = c.getLong(c.getColumnIndexOrThrow("id")),
+                foodId = c.getLong(c.getColumnIndexOrThrow("food_id")),
+                code = c.getString(c.getColumnIndexOrThrow("code")),
+                format = c.getString(c.getColumnIndexOrThrow("format")),
+                createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+            ) else null
+        }
+        if (existing != null) {
+            return if (existing.foodId == foodId) BarcodeBindResult.AlreadyOnFood(existing)
+            else BarcodeBindResult.Conflict(foodById(existing.foodId)?.name.orEmpty())
+        }
+        val stamp = System.currentTimeMillis()
+        val id = writableDatabase.insertOrThrow(
+            "food_barcodes", null,
+            ContentValues().apply {
+                put("food_id", foodId)
+                put("code", clean)
+                put("format", format.trim().take(32))
+                put("created_at", stamp)
+            }
+        )
+        return BarcodeBindResult.Bound(FoodBarcode(id, foodId, clean, format.trim().take(32), stamp))
+    }
+
+    fun deleteBarcode(id: Long): Int = writableDatabase.delete("food_barcodes", "id = ?", arrayOf(id.toString()))
+
+    fun foodUnits(foodId: Long): List<FoodUnit> {
+        val out = ArrayList<FoodUnit>()
+        readableDatabase.query(
+            "food_units", null, "food_id = ?", arrayOf(foodId.toString()),
+            null, null, "sort_order ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(
+                FoodUnit(
+                    id = c.getLong(c.getColumnIndexOrThrow("id")),
+                    foodId = c.getLong(c.getColumnIndexOrThrow("food_id")),
+                    label = c.getString(c.getColumnIndexOrThrow("label")),
+                    amount = c.getDouble(c.getColumnIndexOrThrow("amount")),
+                    unit = c.getString(c.getColumnIndexOrThrow("unit")),
+                    sortOrder = c.getInt(c.getColumnIndexOrThrow("sort_order"))
+                )
+            )
+        }
+        return out
+    }
+
+    fun addFoodUnit(unit: FoodUnit): Long {
+        if (foodById(unit.foodId) == null) throw IllegalArgumentException("Food does not exist")
+        val order = if (unit.sortOrder > 0) unit.sortOrder else {
+            var next = 1
+            readableDatabase.rawQuery(
+                "SELECT COALESCE(MAX(sort_order), 0) FROM food_units WHERE food_id = ?",
+                arrayOf(unit.foodId.toString())
+            ).use { c -> if (c.moveToFirst()) next = c.getInt(0) + 1 }
+            next
+        }
+        return writableDatabase.insertOrThrow(
+            "food_units", null,
+            ContentValues().apply {
+                put("food_id", unit.foodId)
+                put("label", unit.label)
+                put("amount", unit.amount)
+                put("unit", unit.unit)
+                put("sort_order", order)
+            }
+        )
+    }
+
+    fun deleteFoodUnit(id: Long): Int = writableDatabase.delete("food_units", "id = ?", arrayOf(id.toString()))
 
     private fun entryValues(e: IntakeEntry): ContentValues = ContentValues().apply {
         put("epoch_day", e.epochDay)
@@ -256,13 +419,134 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
     fun deleteEntry(id: Long): Int =
         writableDatabase.delete("entries", "id = ?", arrayOf(id.toString()))
 
+    fun allBarcodes(): List<FoodBarcode> {
+        val out = ArrayList<FoodBarcode>()
+        readableDatabase.query(
+            "food_barcodes", null, null, null, null, null, "food_id ASC, created_at ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(
+                FoodBarcode(
+                    c.getLong(c.getColumnIndexOrThrow("id")),
+                    c.getLong(c.getColumnIndexOrThrow("food_id")),
+                    c.getString(c.getColumnIndexOrThrow("code")),
+                    c.getString(c.getColumnIndexOrThrow("format")),
+                    c.getLong(c.getColumnIndexOrThrow("created_at"))
+                )
+            )
+        }
+        return out
+    }
+
+    fun allFoodUnits(): List<FoodUnit> {
+        val out = ArrayList<FoodUnit>()
+        readableDatabase.query(
+            "food_units", null, null, null, null, null, "food_id ASC, sort_order ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(
+                FoodUnit(
+                    c.getLong(c.getColumnIndexOrThrow("id")),
+                    c.getLong(c.getColumnIndexOrThrow("food_id")),
+                    c.getString(c.getColumnIndexOrThrow("label")),
+                    c.getDouble(c.getColumnIndexOrThrow("amount")),
+                    c.getString(c.getColumnIndexOrThrow("unit")),
+                    c.getInt(c.getColumnIndexOrThrow("sort_order"))
+                )
+            )
+        }
+        return out
+    }
+
+    /** Everything needed for a portable JSON backup, including archived foods and snapshot rows. */
+    fun backupPayload(appVersion: String, exportedAt: String): BackupPayload = BackupPayload(
+        schemaVersion = BackupCodec.SCHEMA_VERSION,
+        exportedAt = exportedAt,
+        appVersion = appVersion,
+        plan = loadPlan(),
+        foods = foods(includeArchived = true),
+        barcodes = allBarcodes(),
+        units = allFoodUnits(),
+        entries = allEntries()
+    )
+
+    /**
+     * Replaces the whole local database with a validated backup in one transaction.
+     * Any SQLite failure rolls the transaction back and leaves the previous data untouched.
+     */
+    fun replaceAll(payload: BackupPayload) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("entries", null, null)
+            db.delete("food_barcodes", null, null)
+            db.delete("food_units", null, null)
+            db.delete("foods", null, null)
+            db.delete("plan", null, null)
+            for (food in payload.foods) {
+                val values = foodValues(food).apply {
+                    put("id", food.id)
+                    if (food.builtInKey == null) putNull("built_in_key")
+                    else put("built_in_key", food.builtInKey)
+                }
+                db.insertOrThrow("foods", null, values)
+            }
+            for (b in payload.barcodes) {
+                db.insertOrThrow(
+                    "food_barcodes", null,
+                    ContentValues().apply {
+                        put("id", b.id)
+                        put("food_id", b.foodId)
+                        put("code", b.code)
+                        put("format", b.format)
+                        put("created_at", b.createdAt)
+                    }
+                )
+            }
+            for (u in payload.units) {
+                db.insertOrThrow(
+                    "food_units", null,
+                    ContentValues().apply {
+                        put("id", u.id)
+                        put("food_id", u.foodId)
+                        put("label", u.label)
+                        put("amount", u.amount)
+                        put("unit", u.unit)
+                        put("sort_order", u.sortOrder)
+                    }
+                )
+            }
+            for (e in payload.entries) {
+                val values = entryValues(e).apply { put("id", e.id) }
+                db.insertOrThrow("entries", null, values)
+            }
+            val plan = payload.plan
+            db.insertOrThrow(
+                "plan", null,
+                ContentValues().apply {
+                    put("id", 1)
+                    put("kcal", plan.kcal)
+                    put("protein", plan.proteinG)
+                    put("carbs", plan.carbsG)
+                    put("fat", plan.fatG)
+                    if (plan.sodiumLimitMg == null) putNull("sodium_mg")
+                    else put("sodium_mg", plan.sodiumLimitMg)
+                }
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun loadPlan(): DailyPlan {
         readableDatabase.query("plan", null, "id = 1", null, null, null, null).use { c ->
             if (c.moveToFirst()) return DailyPlan(
                 kcal = c.getInt(c.getColumnIndexOrThrow("kcal")),
                 proteinG = c.getDouble(c.getColumnIndexOrThrow("protein")),
                 carbsG = c.getDouble(c.getColumnIndexOrThrow("carbs")),
-                fatG = c.getDouble(c.getColumnIndexOrThrow("fat"))
+                fatG = c.getDouble(c.getColumnIndexOrThrow("fat")),
+                sodiumLimitMg = c.getColumnIndexOrThrow("sodium_mg").let { idx ->
+                    if (c.isNull(idx)) null else c.getDouble(idx)
+                }
             )
         }
         return DailyPlan.DEFAULT
@@ -275,13 +559,14 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             put("protein", plan.proteinG)
             put("carbs", plan.carbsG)
             put("fat", plan.fatG)
+            if (plan.sodiumLimitMg == null) putNull("sodium_mg") else put("sodium_mg", plan.sodiumLimitMg)
         }
         writableDatabase.insertWithOnConflict("plan", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     companion object {
         private const val DB_NAME = "kioku-intake.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }
 

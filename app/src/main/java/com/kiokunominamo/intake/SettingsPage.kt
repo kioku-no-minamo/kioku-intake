@@ -234,6 +234,9 @@ internal fun MainActivity.buildSettingsPage(): View {
     // -------- AI intake import (external model; app stays offline) --------
     col.addView(aiImportSettingsSection(), margin(bottom = Space.sectionGap))
 
+    // -------- Permission-free SAF backup / CSV export --------
+    col.addView(backupSettingsSection(), margin(bottom = Space.sectionGap))
+
     // -------- About --------
     col.addView(m3SectionHeader(L.t("about"), "", c), margin(bottom = Space.m))
     val about = m3Card(c.surfaceContainerLow, Shape.XL, Space.card + Space.s)

@@ -471,6 +471,13 @@ internal sealed class AiJson {
     object Null : AiJson()
 }
 
+/** Shared strict parser for local data files; callers catch null and show a generic error. */
+internal fun parseStrictJson(raw: String): AiJson? = try {
+    AiJsonParser.parse(raw)
+} catch (e: Exception) {
+    null
+}
+
 /** RFC 8259 strict parser: no comments, trailing commas, single quotes or raw control chars. */
 private object AiJsonParser {
     fun parse(s: String): AiJson {
@@ -669,7 +676,7 @@ internal object AiPrompt {
 - "meal" (必填): 仅限 "breakfast"、"lunch"、"dinner"、"snack"（早餐/午餐/晚餐/加餐）。
 - "food" (必填): 食物或菜品名称，1–60 个字符。
 - "serving" (必填): 一份的份量描述，1–30 个字符，如 "1碗（150g）"、"1杯（300ml）"。
-- "servings" (必填): 实际吃了几份，0.25–50，最多两位小数；吃一份填 "1"。
+- "servings" (必填): 实际吃了几份，0.01–50，最多四位小数；吃一份填 "1"。
 - "kcal" (必填): 每份能量，0–5000 kcal，最多两位小数。
 - "protein_g" (必填): 每份蛋白质，0–1000 g，最多两位小数。
 - "carbs_g" (必填): 每份碳水，0–1000 g，最多两位小数。
@@ -719,7 +726,7 @@ You are a dietary intake extractor. From the meal text, food description or phot
 - "meal" (required): exactly one of "breakfast", "lunch", "dinner", "snack".
 - "food" (required): food or dish name, 1–60 characters.
 - "serving" (required): description of one serving, 1–30 characters, for example "1 bowl (150 g)" or "1 cup (300 ml)".
-- "servings" (required): how many servings were consumed, 0.25–50, at most two decimals; use "1" for one serving.
+- "servings" (required): how many servings were consumed, 0.01–50, at most four decimals; use "1" for one serving.
 - "kcal" (required): energy per serving, 0–5000 kcal, at most two decimals.
 - "protein_g" (required): protein per serving, 0–1000 g, at most two decimals.
 - "carbs_g" (required): carbs per serving, 0–1000 g, at most two decimals.

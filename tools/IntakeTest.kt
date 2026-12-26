@@ -55,8 +55,9 @@ private fun planError(
     kcal: String = "2000",
     protein: String = "100",
     carbs: String = "250",
-    fat: String = "65"
-): IntakeError? = IntakeRules.validatePlan(kcal, protein, carbs, fat).errorOrNull
+    fat: String = "65",
+    sodium: String = ""
+): IntakeError? = IntakeRules.validatePlan(kcal, protein, carbs, fat, sodium).errorOrNull
 
 private fun foodError(
     name: String = "燕麦碗",
@@ -210,10 +211,19 @@ fun main() {
     // ---- Quantity parsing and stepping ----
 
     check(
-        "parseQuantity accepts trimmed decimals with up to two places",
-        IntakeRules.parseQuantity("1") == 1.0 && IntakeRules.parseQuantity(" 2.5 ") == 2.5 &&
-            IntakeRules.parseQuantity("0.25") == 0.25 && IntakeRules.parseQuantity("50.00") == 50.0 &&
-            IntakeRules.parseQuantity("12.34") == 12.34 && IntakeRules.parseQuantity(".5") == 0.5
+        "parseQuantity accepts trimmed decimals with up to four places",
+        IntakeRules.parseQuantity("1")?.let { close(it, 1.0) } == true &&
+            IntakeRules.parseQuantity(" 2.5 ")?.let { close(it, 2.5) } == true &&
+            IntakeRules.parseQuantity("0.25")?.let { close(it, 0.25) } == true &&
+            IntakeRules.parseQuantity("50.00")?.let { close(it, 50.0) } == true &&
+            IntakeRules.parseQuantity("12.34")?.let { close(it, 12.34) } == true &&
+            IntakeRules.parseQuantity(".5")?.let { close(it, 0.5) } == true &&
+            IntakeRules.parseQuantity("1.234")?.let { close(it, 1.234) } == true &&
+            IntakeRules.parseQuantity("0.3333")?.let { close(it, 0.3333) } == true &&
+            IntakeRules.parseQuantity("0.2333")?.let { close(it, 0.2333) } == true &&
+            IntakeRules.parseQuantity("0.01")?.let { close(it, 0.01) } == true,
+        listOf("1", " 2.5 ", "0.25", "50.00", "12.34", ".5", "1.234", "0.3333", "0.2333", "0.01")
+            .joinToString { "$it→${IntakeRules.parseQuantity(it)}" }
     )
     check(
         "parseQuantity accepts full-width digits and decimal point",
@@ -221,12 +231,12 @@ fun main() {
             IntakeRules.parseQuantity("　３　") == 3.0
     )
     check(
-        "parseQuantity rejects values outside 0.25..50",
-        IntakeRules.parseQuantity("0.24") == null && IntakeRules.parseQuantity("50.01") == null &&
+        "parseQuantity rejects values outside 0.01..50",
+        IntakeRules.parseQuantity("0.009") == null && IntakeRules.parseQuantity("50.01") == null &&
             IntakeRules.parseQuantity("-1") == null && IntakeRules.parseQuantity("0") == null
     )
     val malformedQuantities = listOf(
-        "", "   ", "abc", "1,5", "1e2", "NaN", "Infinity", "-Infinity", "1.234", "1.2.3", "1.", "--1"
+        "", "   ", "abc", "1,5", "1e2", "NaN", "Infinity", "-Infinity", "1.23456", "1.2.3", "1.", "--1"
     )
     check(
         "parseQuantity rejects malformed numbers",
@@ -243,8 +253,19 @@ fun main() {
     check(
         "adjustQuantity steps by 0.5, rounds and clamps",
         close(IntakeRules.adjustQuantity(1.0, 1), 1.5) && close(IntakeRules.adjustQuantity(0.1, 1), 0.6) &&
-            close(IntakeRules.adjustQuantity(0.25, -1), 0.25) && close(IntakeRules.adjustQuantity(49.8, 10), 50.0) &&
-            close(IntakeRules.adjustQuantity(1.0, -10), 0.25)
+            close(IntakeRules.adjustQuantity(0.25, -1), 0.01) && close(IntakeRules.adjustQuantity(49.8, 10), 50.0) &&
+            close(IntakeRules.adjustQuantity(1.0, -10), 0.01)
+    )
+    check(
+        "quantityForAmount reverses target grams into a four-place multiplier",
+        IntakeRules.quantityForAmount("35", 100.0)?.let { close(it, 0.35) } == true &&
+            IntakeRules.quantityForAmount("45", 150.0)?.let { close(it, 0.3) } == true &&
+            IntakeRules.quantityForAmount("35", 150.0)?.let { close(it, 0.2333) } == true &&
+            IntakeRules.quantityForAmount("1,000", 100.0) == null &&
+            IntakeRules.quantityForAmount("0", 100.0) == null &&
+            IntakeRules.quantityForAmount("abc", 100.0) == null &&
+            IntakeRules.quantityForAmount("9999", 100.0) == null,
+        listOf("35/100", "45/150", "35/150").joinToString { "${IntakeRules.quantityForAmount(it.substringBefore('/'), it.substringAfter('/').toDouble())}" }
     )
 
     // ---- Daily plan validation ----
@@ -299,6 +320,17 @@ fun main() {
         IntakeRules.validatePlan("2000", "2000", "2000.0", "2000").valueOrNull ==
             DailyPlan(2000, 2000.0, 2000.0, 2000.0)
     )
+    check(
+        "validatePlan keeps optional sodium limit null or stores 1..50000 mg",
+        IntakeRules.validatePlan("2000", "100", "250", "65", "").valueOrNull?.sodiumLimitMg == null &&
+            IntakeRules.validatePlan("2000", "100", "250", "65", "1500.5").valueOrNull ==
+            DailyPlan(2000, 100.0, 250.0, 65.0, 1500.5) &&
+            planError(sodium = "abc") == IntakeError.PLAN_SODIUM_FORMAT &&
+            planError(sodium = "1.234") == IntakeError.PLAN_SODIUM_FORMAT &&
+            planError(sodium = "0") == IntakeError.PLAN_SODIUM_OUT_OF_RANGE &&
+            planError(sodium = "50000.01") == IntakeError.PLAN_SODIUM_OUT_OF_RANGE &&
+            planError(sodium = "1") == null && planError(sodium = "50000") == null
+    )
 
     // ---- Custom food validation ----
 
@@ -346,6 +378,27 @@ fun main() {
             foodError(sodium = "-0.1") == IntakeError.FOOD_SODIUM_OUT_OF_RANGE &&
             foodError(sodium = "50000.01") == IntakeError.FOOD_SODIUM_OUT_OF_RANGE &&
             foodError(sodium = "0") == null && foodError(sodium = "50000") == null
+    )
+    val unit = IntakeRules.validateFoodUnit(1L, " 1片 ", " 35 ", "g").valueOrNull
+    check(
+        "validateFoodUnit builds trimmed common-unit aliases",
+        unit == FoodUnit(id = 0, foodId = 1L, label = "1片", amount = 35.0, unit = "g")
+    )
+    check(
+        "validateFoodUnit validates label length, amount precision and g/ml unit",
+        IntakeRules.validateFoodUnit(1L, "", "35", "g").errorOrNull == IntakeError.FOOD_UNIT_LABEL &&
+            IntakeRules.validateFoodUnit(1L, "a".repeat(21), "35", "g").errorOrNull == IntakeError.FOOD_UNIT_LABEL &&
+            IntakeRules.validateFoodUnit(1L, "1片", "abc", "g").errorOrNull == IntakeError.FOOD_UNIT_AMOUNT_FORMAT &&
+            IntakeRules.validateFoodUnit(1L, "1片", "1.234", "g").errorOrNull == IntakeError.FOOD_UNIT_AMOUNT_FORMAT &&
+            IntakeRules.validateFoodUnit(1L, "1片", "0", "g").errorOrNull == IntakeError.FOOD_UNIT_AMOUNT_OUT_OF_RANGE &&
+            IntakeRules.validateFoodUnit(1L, "1片", "10000.01", "g").errorOrNull == IntakeError.FOOD_UNIT_AMOUNT_OUT_OF_RANGE &&
+            IntakeRules.validateFoodUnit(1L, "1瓶", "250", "ml").valueOrNull?.unit == "ml" &&
+            IntakeRules.validateFoodUnit(1L, "1杯", "250", "L").errorOrNull == IntakeError.FOOD_UNIT_AMOUNT_FORMAT
+    )
+    check(
+        "Food archived defaults false; DailyPlan sodium defaults null",
+        Food(name = "x", serving = "1", unit = Nutrition.ZERO).archived == false &&
+            DailyPlan.DEFAULT.sodiumLimitMg == null
     )
     check(
         "validateCustomFood trims and bounds the name at 1..60 chars",
@@ -540,7 +593,7 @@ fun main() {
 
     val aiBad = """
         {"schema_version":1,"expected_kcal":500,"records":[
-          {"date":"2026-02-30","meal":"brunch","food":"","serving":"1份","servings":"0.1",
+          {"date":"2026-02-30","meal":"brunch","food":"","serving":"1份","servings":"0.001",
            "kcal":"5001","protein_g":"abc","carbs_g":"-1","fat_g":"12.345","sodium_mg":null,
            "note":"bad row"},
           {"date":"2026-12-25","meal":"snack","food":"酸奶","serving":"1杯","servings":"1",
@@ -570,7 +623,7 @@ fun main() {
     check(
         "AI: rejected row keeps parseable fields for manual editing",
         aiRejected?.kcalRaw == "5001" && aiRejected.proteinRaw == "abc" &&
-            aiRejected.servingsRaw == "0.1" && aiRejected.sodiumRaw == "" &&
+            aiRejected.servingsRaw == "0.001" && aiRejected.sodiumRaw == "" &&
             aiRejected.kcal == null && aiRejected.quantity == null && aiRejected.unit == null
     )
     check(
@@ -675,6 +728,62 @@ fun main() {
         "AI prompt en: follows app language and uses English field contract",
         enPrompt.contains("[Output]") && enPrompt.contains("sodium_mg") && enPrompt.contains("Rice") &&
             !enPrompt.contains("【输出要求】")
+    )
+
+    // ---- Local JSON backup / CSV analysis codec ----
+    val backupDay = LocalDate.of(2026, 12, 25).toEpochDay()
+    val backupFoods = listOf(
+        SeedFoods.byKey.getValue("rice").copy(id = 1L),
+        Food(
+            id = 2L, builtInKey = null, name = "旧蛋糕", serving = "1块（80 g）",
+            unit = Nutrition(300.0, 4.0, 40.0, 15.0, 90.0), archived = true
+        )
+    )
+    val backupBarcode = FoodBarcode(1L, 2L, "6973431860182", "EAN-13", 111L)
+    val backupUnit = FoodUnit(1L, 2L, "1块", 80.0, "g", 1)
+    val backupEntry = entry(
+        Meal.BREAKFAST, quantity = 0.35,
+        unit = Nutrition(100.0, 10.0, 20.0, 5.0, 10.0),
+        day = backupDay, createdAt = 1234L
+    ).copy(foodId = 2L, foodName = "燕麦, \"招牌\"", serving = "1碗（150 g）")
+    val backupPayload = BackupPayload(
+        exportedAt = "2026-12-25T12:00:00+08:00",
+        appVersion = "0.8.0",
+        plan = DailyPlan(2000, 100.0, 250.0, 65.0, 1500.5),
+        foods = backupFoods,
+        barcodes = listOf(backupBarcode),
+        units = listOf(backupUnit),
+        entries = listOf(backupEntry)
+    )
+    val backupJson = BackupCodec.encodeJson(backupPayload)
+    val decodedBackup = BackupCodec.decodeJson(backupJson)
+    check(
+        "backup JSON round-trips foods (including archived), barcodes, units, plan and entries",
+        decodedBackup is BackupDecodeResult.Success && decodedBackup.payload == backupPayload,
+        backupJson.take(240)
+    )
+    check(
+        "backup JSON carries archived flag, optional sodium limit, barcode and common unit",
+        backupJson.contains("\"archived\":true") && backupJson.contains("\"sodium_limit_mg\":1500.5") &&
+            backupJson.contains("\"code\":\"6973431860182\"") && backupJson.contains("\"label\":\"1块\"")
+    )
+    check(
+        "backup JSON rejects wrong schema, invalid JSON, dangling barcode and bad meal",
+        BackupCodec.decodeJson("not json") == BackupDecodeResult.Failure &&
+            BackupCodec.decodeJson(backupJson.replace("\"schema_version\":1", "\"schema_version\":2")) == BackupDecodeResult.Failure &&
+            BackupCodec.decodeJson(backupJson.replace("\"food_id\":2,\"code\"", "\"food_id\":99,\"code\"")) == BackupDecodeResult.Failure &&
+            BackupCodec.decodeJson(backupJson.replace("\"meal\":\"breakfast\"", "\"meal\":\"brunch\"")) == BackupDecodeResult.Failure
+    )
+    val backupCsv = BackupCodec.encodeCsv(listOf(backupEntry))
+    check(
+        "CSV export has BOM, header, one daily summary and one consumed-total entry",
+        backupCsv.startsWith("\uFEFFrecord_type,date,meal,food,serving,quantity,kcal,protein_g,carbs_g,fat_g,sodium_mg,created_at,entries\r\n") &&
+            backupCsv.contains("daily,2026-12-25,,,,,35,3.5,7,1.75,3.5,,1\r\n") &&
+            backupCsv.contains("entry,2026-12-25,breakfast,\"燕麦, \"\"招牌\"\"\",1碗（150 g）,0.35,35,3.5,7,1.75,3.5,1234,\r\n")
+    )
+    check(
+        "CSV export for empty history still has the header",
+        BackupCodec.encodeCsv(emptyList()).trimEnd().endsWith(",entries")
     )
 
     println()

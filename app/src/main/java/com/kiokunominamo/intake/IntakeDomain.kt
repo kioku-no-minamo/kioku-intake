@@ -91,7 +91,9 @@ data class Food(
     val builtInKey: String? = null,
     val name: String,
     val serving: String,
-    val unit: Nutrition
+    val unit: Nutrition,
+    /** Archived foods stay in the database for history/backup but leave the active library. */
+    val archived: Boolean = false
 ) {
     val isBuiltIn: Boolean get() = builtInKey != null
 }
@@ -124,7 +126,9 @@ data class DailyPlan(
     val kcal: Int,
     val proteinG: Double,
     val carbsG: Double,
-    val fatG: Double
+    val fatG: Double,
+    /** Optional personal sodium ceiling. Null keeps the general-adult 2,000 mg reference. */
+    val sodiumLimitMg: Double? = null
 ) {
     /** The same targets as a [Nutrition], in kcal / grams / grams / grams order. */
     fun toNutrition(): Nutrition = Nutrition(kcal.toDouble(), proteinG, carbsG, fatG)
@@ -133,6 +137,32 @@ data class DailyPlan(
         /** Modifiable reference starting point: 2000 kcal, 100 g protein, 250 g carbs, 65 g fat. */
         val DEFAULT = DailyPlan(kcal = 2000, proteinG = 100.0, carbsG = 250.0, fatG = 65.0)
     }
+}
+
+/** A reusable common-unit conversion attached to a food, e.g. 1片 = 35 g or 1瓶 = 250 ml. */
+data class FoodUnit(
+    val id: Long = 0,
+    val foodId: Long,
+    val label: String,
+    val amount: Double,
+    val unit: String,
+    val sortOrder: Int = 0
+)
+
+/** A product barcode bound to a food. One food may own several codes (package changes). */
+data class FoodBarcode(
+    val id: Long = 0,
+    val foodId: Long,
+    val code: String,
+    val format: String = "",
+    val createdAt: Long = 0
+)
+
+sealed class BarcodeBindResult {
+    data class Bound(val barcode: FoodBarcode) : BarcodeBindResult()
+    data class AlreadyOnFood(val barcode: FoodBarcode) : BarcodeBindResult()
+    data class Conflict(val existingFoodName: String) : BarcodeBindResult()
+    data object FoodMissing : BarcodeBindResult()
 }
 
 /**
@@ -151,6 +181,8 @@ enum class IntakeError {
     PLAN_CARBS_OUT_OF_RANGE,
     PLAN_FAT_FORMAT,
     PLAN_FAT_OUT_OF_RANGE,
+    PLAN_SODIUM_FORMAT,
+    PLAN_SODIUM_OUT_OF_RANGE,
 
     FOOD_NAME_BLANK,
     FOOD_NAME_TOO_LONG,
@@ -165,7 +197,10 @@ enum class IntakeError {
     FOOD_FAT_FORMAT,
     FOOD_FAT_OUT_OF_RANGE,
     FOOD_SODIUM_FORMAT,
-    FOOD_SODIUM_OUT_OF_RANGE
+    FOOD_SODIUM_OUT_OF_RANGE,
+    FOOD_UNIT_LABEL,
+    FOOD_UNIT_AMOUNT_FORMAT,
+    FOOD_UNIT_AMOUNT_OUT_OF_RANGE
 }
 
 /** Outcome of validating user-entered text: a typed value or a stable error code. */
@@ -191,12 +226,15 @@ sealed class IntakeResult<out T> {
 
 /** Validation and parsing rules for quantities, daily plans and custom foods. */
 object IntakeRules {
-    const val QUANTITY_MIN = 0.25
+    const val QUANTITY_MIN = 0.01
     const val QUANTITY_MAX = 50.0
     const val QUANTITY_STEP = 0.5
 
-    /** Decimal places accepted for a quantity or a custom-food value. */
+    /** Decimal places accepted for custom-food values. */
     const val VALUE_DECIMALS = 2
+
+    /** Reverse-calculated quantities (e.g. target 35 g from a 150 g serving) keep four places. */
+    const val QUANTITY_DECIMALS = 4
 
     const val FOOD_NAME_MAX = 60
     const val FOOD_SERVING_MAX = 30
@@ -219,20 +257,25 @@ object IntakeRules {
     const val PLAN_KCAL_MAX = 20_000
     const val PLAN_MACRO_MIN = 0.0
     const val PLAN_MACRO_MAX = 2000.0
+    const val PLAN_SODIUM_MIN = 1.0
+    const val PLAN_SODIUM_MAX = 50_000.0
+    const val FOOD_UNIT_LABEL_MAX = 20
+    const val FOOD_UNIT_AMOUNT_MIN = 0.01
+    const val FOOD_UNIT_AMOUNT_MAX = 10_000.0
 
     private val DECIMAL_PATTERN = Regex("""^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$""")
     private val INTEGER_PATTERN = Regex("""^[+-]?[0-9]+$""")
 
     /**
      * Parses a trimmed ASCII decimal (full-width digits and separators are normalized)
-     * with at most [VALUE_DECIMALS] decimal places. Returns null for malformed text,
+     * with at most [QUANTITY_DECIMALS] decimal places. Returns null for malformed text,
      * NaN/Infinity and values outside [QUANTITY_MIN]..[QUANTITY_MAX].
      */
     fun parseQuantity(text: String): Double? = parseQuantityResult(text).valueOrNull
 
     /** Same parse as [parseQuantity], with a stable error code for UI copy. */
     fun parseQuantityResult(text: String): IntakeResult<Double> {
-        val value = parseDecimal(text, VALUE_DECIMALS) ?: return IntakeResult.Invalid(IntakeError.QUANTITY_FORMAT)
+        val value = parseDecimal(text, QUANTITY_DECIMALS) ?: return IntakeResult.Invalid(IntakeError.QUANTITY_FORMAT)
         if (value < QUANTITY_MIN || value > QUANTITY_MAX) {
             return IntakeResult.Invalid(IntakeError.QUANTITY_OUT_OF_RANGE)
         }
@@ -263,6 +306,49 @@ object IntakeRules {
     }
 
     /**
+     * Reverses a target amount (for example 35 g) into a servings multiplier for a serving
+     * whose printed amount is [servingAmount] (for example 150 g). Returns null when the
+     * target is malformed/non-positive or the resulting multiplier is outside quantity bounds.
+     */
+    fun quantityForAmount(amountText: String, servingAmount: Double): Double? {
+        if (!servingAmount.isFinite() || servingAmount <= 0.0) return null
+        val target = parseDecimal(amountText, VALUE_DECIMALS) ?: return null
+        if (target <= 0.0) return null
+        val raw = target / servingAmount
+        if (!raw.isFinite()) return null
+        val factor = 10_000.0
+        val q = round(raw * factor) / factor
+        if (q < QUANTITY_MIN || q > QUANTITY_MAX) return null
+        return q
+    }
+
+    /** Validates a common-unit alias; [unit] must be the serving's printed g or ml unit. */
+    fun validateFoodUnit(
+        foodId: Long,
+        label: String,
+        amountText: String,
+        unit: String
+    ): IntakeResult<FoodUnit> {
+        val clean = label.trim()
+        if (clean.isEmpty() || clean.length > FOOD_UNIT_LABEL_MAX) {
+            return IntakeResult.Invalid(IntakeError.FOOD_UNIT_LABEL)
+        }
+        if (unit != "g" && unit != "ml") {
+            return IntakeResult.Invalid(IntakeError.FOOD_UNIT_AMOUNT_FORMAT)
+        }
+        val amount = when (
+            val parsed = parseRangedDecimal(
+                amountText, FOOD_UNIT_AMOUNT_MIN, FOOD_UNIT_AMOUNT_MAX,
+                IntakeError.FOOD_UNIT_AMOUNT_FORMAT, IntakeError.FOOD_UNIT_AMOUNT_OUT_OF_RANGE
+            )
+        ) {
+            is IntakeResult.Valid -> parsed.value
+            is IntakeResult.Invalid -> return parsed
+        }
+        return IntakeResult.Valid(FoodUnit(foodId = foodId, label = clean, amount = amount, unit = unit))
+    }
+
+    /**
      * Adds [steps] increments of [QUANTITY_STEP] to [current], rounds to
      * [VALUE_DECIMALS] and clamps the result to [QUANTITY_MIN]..[QUANTITY_MAX].
      * A non-finite [current] starts from [QUANTITY_MIN].
@@ -270,7 +356,7 @@ object IntakeRules {
     fun adjustQuantity(current: Double, steps: Int): Double {
         val base = if (current.isFinite()) current else QUANTITY_MIN
         val clamped = (base + steps * QUANTITY_STEP).coerceIn(QUANTITY_MIN, QUANTITY_MAX)
-        return round(clamped * 100.0) / 100.0
+        return round(clamped * 10_000.0) / 10_000.0
     }
 
     /**
@@ -279,7 +365,13 @@ object IntakeRules {
      * places in [PLAN_MACRO_MIN]..[PLAN_MACRO_MAX]. The first error in kcal, protein,
      * carbs, fat order is returned. No personalization or medical judgement is applied.
      */
-    fun validatePlan(kcalText: String, proteinText: String, carbsText: String, fatText: String): IntakeResult<DailyPlan> {
+    fun validatePlan(
+        kcalText: String,
+        proteinText: String,
+        carbsText: String,
+        fatText: String,
+        sodiumText: String = ""
+    ): IntakeResult<DailyPlan> {
         val kcal = when (val parsed = parsePlanKcal(kcalText)) {
             is IntakeResult.Valid -> parsed.value
             is IntakeResult.Invalid -> return parsed
@@ -296,7 +388,18 @@ object IntakeRules {
             is IntakeResult.Valid -> parsed.value
             is IntakeResult.Invalid -> return parsed
         }
-        return IntakeResult.Valid(DailyPlan(kcal = kcal, proteinG = protein, carbsG = carbs, fatG = fat))
+        val sodium: Double? = if (sodiumText.isBlank()) null else when (
+            val parsed = parseRangedDecimal(
+                sodiumText, PLAN_SODIUM_MIN, PLAN_SODIUM_MAX,
+                IntakeError.PLAN_SODIUM_FORMAT, IntakeError.PLAN_SODIUM_OUT_OF_RANGE
+            )
+        ) {
+            is IntakeResult.Valid -> parsed.value
+            is IntakeResult.Invalid -> return parsed
+        }
+        return IntakeResult.Valid(
+            DailyPlan(kcal = kcal, proteinG = protein, carbsG = carbs, fatG = fat, sodiumLimitMg = sodium)
+        )
     }
 
     /**

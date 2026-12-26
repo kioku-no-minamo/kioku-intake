@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 版本 **v0.7.1 / versionCode 9**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
+- 版本 **v0.8.0 / versionCode 10**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
 - 范围与验收基线：[docs/PRODUCT.md](docs/PRODUCT.md)。架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。验证：[docs/VERIFICATION.md](docs/VERIFICATION.md)。OCR/条码设计：[docs/OCR.md](docs/OCR.md)。离线AI摄入导入：[docs/AI_IMPORT.md](docs/AI_IMPORT.md)。GB28050完整前后报告：[docs/OCR_BENCHMARK_GB28050.md](docs/OCR_BENCHMARK_GB28050.md)。
 - 强制规范在 `shared/docs/`（submodule），`docs/INTAKE_STYLE.md` 为副本。
 
@@ -17,7 +17,7 @@ python tools\fetch_ocr_artifacts.py --check
 python tools\check_i18n.py
 python tools\check_m3e.py
 python tools\fetch_material_icons.py --check
-.\build.ps1                            # -> KiokuIntake-0.7.1.apk
+.\build.ps1                            # -> KiokuIntake-0.8.0.apk
 ```
 
 ## 接手注意
@@ -45,7 +45,8 @@ python tools\fetch_material_icons.py --check
 
 ## 已交付产物
 
-- **v0.7.1**：`KiokuIntake-0.7.1.apk`，**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；v2/v3通过，零权限；shared29/domain91/OCR386/i18n252/M3E27/icons37/资产通过。Home打磨：快捷按钮铺满+TONAL等权、photo_library图标、固定一位小数、钠2,000mg参考上限/bar/注记、空餐次单行+直达餐次+、最终35g前置。模拟器用Oats×0.35场景实测并截图`v071_home.png`、`v071_home_meals.png`；**已部署实体PLZ110（versionCode9，install -r保留数据；今天0 entries、回12/25仍有134kcal，实机显示3.9/21.4/2.8与钠2.8/2,000mg，见`v071_plz110_prevday.png`）**。
+- **v0.8.0**：`KiokuIntake-0.8.0.apk`，**51,463,453 bytes**，SHA-256 `88D5EE362F4473E5FFB455FD683FC805CE99A9173638460A281AB2A6B3831F0C`；v2/v3、零权限；shared29/domain101/OCR386/i18n332/M3E30/icons42/资产通过。schema3：`food_barcodes/food_units/foods.archived/plan.sodium_mg`；纯ZXing条码页、目标克重/常用单位/复制上一餐、软归档、计划钠上限、SAF JSON备份+CSV。模拟器完整实测见VERIFICATION；**已部署实体PLZ110（versionCode10，install -r保留数据，12/25原134kcal仍显示）**。组合餐/趋势/Widget等见docs/ROADMAP.md。
+- **v0.7.1**：`KiokuIntake-0.7.1.apk`，51,413,939 bytes，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；shared29/domain91/OCR386/i18n252/M3E27；Home打磨；曾部署PLZ110 v9，已被v0.8.0取代。
 - **v0.7.0**：`KiokuIntake-0.7.0.apk`，51,413,939 bytes，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；shared29/domain86/OCR386/i18n249/M3E27；新增离线AI摄入导入；模拟器Prompt/clipboard/SAF/share/补全/事务导入验证；曾部署实体PLZ110 v8，已被v0.7.1取代。
 - **v0.6.1**：`KiokuIntake-0.6.1.apk`，51,368,883 bytes，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；shared29/domain55/OCR386/i18n175/M3E25；修复结果页动作区与竖排钠框缺失；曾部署实体PLZ110 v7，已被v0.7.0取代。
 - **v0.6.0**：`KiokuIntake-0.6.0.apk`，51,368,883 bytes，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；shared29/domain55/OCR380/i18n175；模拟器v0.5→v0.6迁移与R005钠160验证；曾部署实体PLZ110 v6，已被v0.6.1取代。

@@ -9,8 +9,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.kiokunominamo.design.Shape
 import com.kiokunominamo.design.Size
@@ -324,6 +326,8 @@ internal fun MainActivity.buildEditorPage(): View {
     if (food != null) {
         col.addView(m3SectionHeader(L.t("quantity"), "", c), margin(top = Space.m, bottom = Space.m))
         val qtyCard = m3Card(c.surfaceContainerLow, Shape.XL, Space.card)
+        val servingBase = IntakeRules.scaledServingAmount(food.serving, 1.0)
+        val commonUnits = if (food.id > 0L) store.foodUnits(food.id) else emptyList()
         val qtyRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -337,11 +341,46 @@ internal fun MainActivity.buildEditorPage(): View {
             gravity = Gravity.CENTER
             setPadding(dp(Space.s), 0, dp(Space.s), 0)
         }
+        var syncingAmount = false
+        val amountField = servingBase?.let { base ->
+            fullRoundField(
+                c,
+                text = "",
+                hintText = fmtGrams(base.value),
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            )
+        }
+        fun syncAmountFromQuantity() {
+            val base = servingBase ?: return
+            val field = amountField ?: return
+            if (syncingAmount) return
+            val q = IntakeRules.parseQuantity(editorQuantity)
+            val text = if (q != null) fmtGrams(q * base.value) else ""
+            syncingAmount = true
+            field.setText(text)
+            field.setSelection(text.length)
+            syncingAmount = false
+        }
         qtyField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 editorQuantity = s?.toString() ?: ""
+                syncAmountFromQuantity()
                 refreshPreview()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        amountField?.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val base = servingBase ?: return
+                if (syncingAmount) return
+                val q = IntakeRules.quantityForAmount(s?.toString() ?: "", base.value)
+                syncingAmount = true
+                val text = if (q == null) "" else formatQuantity(q)
+                qtyField.setText(text)
+                qtyField.setSelection(text.length)
+                syncingAmount = false
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -362,6 +401,64 @@ internal fun MainActivity.buildEditorPage(): View {
         qtyRow.addView(qtyField, LinearLayout.LayoutParams(0, dp(Size.textField), 1f).apply { marginStart = dp(Space.s); marginEnd = dp(Space.s) })
         qtyRow.addView(plus, LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin)))
         qtyCard.addView(qtyRow, LinearLayout.LayoutParams(MATCH, WRAP))
+        syncAmountFromQuantity()
+        if (servingBase != null && amountField != null) {
+            qtyCard.addView(
+                txt(
+                    L.t("amount_edit_label_format", servingBase.unit),
+                    TypeRole.LabelLarge.size,
+                    c.onSurfaceVariant,
+                    heavy = true
+                ),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.l) }
+            )
+            qtyCard.addView(
+                amountField,
+                LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
+            )
+            qtyCard.addView(
+                txt(L.t("amount_edit_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+            )
+            if (commonUnits.isNotEmpty()) {
+                qtyCard.addView(
+                    txt(L.t("common_units"), TypeRole.LabelLarge.size, c.onSurfaceVariant, heavy = true),
+                    LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.l) }
+                )
+                val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (unit in commonUnits) {
+                    val label = unit.label + " · " + fmtGrams(unit.amount) + " " + unit.unit
+                    chips.addView(
+                        m3InputChip(label, false, c) {
+                            if (unit.unit != servingBase.unit) {
+                                toast(L.t("unit_unit_mismatch"))
+                            } else {
+                                val q = IntakeRules.quantityForAmount(fmtGrams(unit.amount), servingBase.value)
+                                if (q == null) toast(L.t("unit_apply_failed")) else setQuantity(q)
+                            }
+                        },
+                        LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(Space.xs) }
+                    )
+                }
+                val chipScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(chips, FrameLayout.LayoutParams(WRAP, WRAP))
+                }
+                qtyCard.addView(
+                    chipScroll,
+                    LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
+                )
+            }
+            qtyCard.addView(
+                m3Button(L.t("manage_units"), ButtonStyle.TEXT, c, R.drawable.ic_edit) {
+                    openFoodUnitsDialog(food, servingBase.unit)
+                },
+                LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                    gravity = Gravity.END
+                    topMargin = dp(Space.xs)
+                }
+            )
+        }
         col.addView(qtyCard, margin(bottom = Space.m))
     }
 
@@ -429,4 +526,151 @@ internal fun MainActivity.buildEditorPage(): View {
         )
     }
     return scroll
+}
+
+/** Add/remove per-food common-unit shortcuts without changing the food's base serving. */
+private fun MainActivity.openFoodUnitsDialog(food: Food, unit: String) {
+    val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    column.addView(
+        txt(L.t("common_units_hint"), TypeRole.BodySmall.size, c.onSurfaceVariant),
+        LinearLayout.LayoutParams(MATCH, WRAP)
+    )
+    val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    fun rebuildList() {
+        listHost.removeAllViews()
+        val rows = store.foodUnits(food.id)
+        if (rows.isEmpty()) {
+            listHost.addView(
+                txt(L.t("no_common_units"), TypeRole.BodyMedium.size, c.onSurfaceVariant),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
+            )
+            return
+        }
+        for ((index, item) in rows.withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(Size.touchMin)
+                background = roundBg(c.surfaceContainerHigh, Shape.L)
+                setPadding(dp(Space.m), 0, 0, 0)
+            }
+            row.addView(
+                txt(
+                    item.label + " = " + fmtGrams(item.amount) + " " + item.unit,
+                    TypeRole.BodyLarge.size,
+                    c.onSurface,
+                    medium = true
+                ),
+                LinearLayout.LayoutParams(0, WRAP, 1f)
+            )
+            row.addView(
+                iconButton(
+                    R.drawable.ic_delete,
+                    L.t("unit_remove_a11y_format", item.label),
+                    c.error
+                ) {
+                    store.deleteFoodUnit(item.id)
+                    toast(L.t("unit_removed"))
+                    rebuildList()
+                    render(false)
+                },
+                LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
+            )
+            listHost.addView(
+                row,
+                LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                    topMargin = if (index == 0) dp(Space.s) else dp(Space.xs)
+                }
+            )
+        }
+    }
+    rebuildList()
+    column.addView(listHost, LinearLayout.LayoutParams(MATCH, WRAP))
+    column.addView(
+        txt(
+            L.t("unit_add_label_format", unit),
+            TypeRole.LabelLarge.size,
+            c.onSurfaceVariant,
+            heavy = true
+        ),
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.l) }
+    )
+    val labelField = fullRoundField(c, "", L.t("unit_label_hint"), InputType.TYPE_CLASS_TEXT)
+    column.addView(
+        labelField,
+        LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
+    )
+    column.addView(
+        txt(
+            L.t("unit_amount_label_format", unit),
+            TypeRole.LabelLarge.size,
+            c.onSurfaceVariant,
+            heavy = true
+        ),
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
+    )
+    val amountField = fullRoundField(
+        c, "", "35",
+        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    )
+    column.addView(
+        amountField,
+        LinearLayout.LayoutParams(MATCH, dp(Size.textField)).apply { topMargin = dp(Space.xs) }
+    )
+    val error = txt("", TypeRole.BodyMedium.size, c.error, medium = true).apply {
+        visibility = View.GONE
+        setPadding(0, dp(Space.s), 0, 0)
+    }
+    column.addView(error, LinearLayout.LayoutParams(MATCH, WRAP))
+    val scroll = ScrollView(this).apply {
+        addView(column, FrameLayout.LayoutParams(MATCH, WRAP))
+        isFillViewport = false
+        layoutParams = LinearLayout.LayoutParams(MATCH, dp(520f))
+    }
+    var validated: FoodUnit? = null
+    MdDialog(this, c)
+        .title(L.t("manage_units"))
+        .content(scroll)
+        .negative(L.t("cancel"))
+        .positive(L.t("add_unit_action")) {
+            val value = validated ?: return@positive
+            try {
+                store.addFoodUnit(value)
+                toast(L.t("unit_added"))
+                render(false)
+            } catch (e: Exception) {
+                toast(L.t("unit_add_failed"))
+            }
+        }
+        .positiveGuard {
+            val result = IntakeRules.validateFoodUnit(
+                food.id, labelField.text.toString(), amountField.text.toString(), unit
+            )
+            val duplicate = result.valueOrNull?.let { candidate ->
+                store.foodUnits(food.id).any { it.label.equals(candidate.label, ignoreCase = true) }
+            } == true
+            when {
+                result is IntakeResult.Invalid -> {
+                    error.text = when (result.error) {
+                        IntakeError.FOOD_UNIT_LABEL -> L.t("error_unit_label")
+                        else -> L.t("error_unit_amount")
+                    }
+                    error.visibility = View.VISIBLE
+                    validated = null
+                    false
+                }
+                duplicate -> {
+                    error.text = L.t("error_unit_duplicate")
+                    error.visibility = View.VISIBLE
+                    validated = null
+                    false
+                }
+                else -> {
+                    error.visibility = View.GONE
+                    validated = result.valueOrNull
+                    true
+                }
+            }
+        }
+        .show()
 }

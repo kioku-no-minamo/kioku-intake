@@ -97,6 +97,13 @@ ICONS: dict[str, Icon] = {
     "ic_gallery": Icon("OCR", ("photo_library", "image", "add_photo_alternate")),
     "ic_camera": Icon("OCR", ("photo_camera", "camera_alt")),
     "ic_refresh": Icon("OCR", ("refresh", "sync")),
+    # Product barcode and repeat/log helpers.
+    "ic_barcode": Icon("Barcode", ("barcode_scanner", "qr_code_scanner", "barcode")),
+    "ic_copy": Icon("Actions", ("content_copy", "copy")),
+    "ic_archive": Icon("Actions", ("archive", "inventory_2")),
+    # Local backup / export helpers.
+    "ic_download": Icon("Backup", ("download", "file_download")),
+    "ic_upload": Icon("Backup", ("upload", "file_upload")),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
