@@ -553,9 +553,17 @@ private fun MainActivity.aiValidCard(
         LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(Space.s) }
     )
     card.addView(foodRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) })
+    val qty = r.quantity!!
+    val scaledServing = IntakeRules.scaledServingAmount(r.serving, qty)
+    val servingLine = when {
+        scaledServing != null -> fmtGrams(scaledServing.value) + " " + scaledServing.unit +
+            if (qty != 1.0) " · ×" + formatQuantity(qty) else ""
+        qty != 1.0 -> formatQuantity(qty) + " × " + r.serving
+        else -> r.serving
+    }
     card.addView(
         txt(
-            formatQuantity(r.quantity!!) + " × " + r.serving,
+            servingLine,
             TypeRole.BodyMedium.size,
             c.onSurfaceVariant
         ),

@@ -230,13 +230,19 @@ internal fun MainActivity.buildTodayPage(): View {
         gravity = Gravity.CENTER_VERTICAL
     }
     scanActions.addView(
-        m3Button(L.t("ocr_take_photo"), ButtonStyle.FILLED, c, R.drawable.ic_camera) {
+        m3Button(
+            L.t("ocr_take_photo"), ButtonStyle.TONAL, c, R.drawable.ic_camera,
+            fillWidth = true
+        ) {
             startCameraCapture()
         },
         LinearLayout.LayoutParams(0, WRAP, 1f)
     )
     scanActions.addView(
-        m3Button(L.t("ocr_action"), ButtonStyle.TONAL, c, R.drawable.ic_scan) {
+        m3Button(
+            L.t("ocr_action"), ButtonStyle.TONAL, c, R.drawable.ic_gallery,
+            fillWidth = true
+        ) {
             startOcrPicker()
         },
         LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
@@ -266,7 +272,7 @@ internal fun MainActivity.buildTodayPage(): View {
         )
         line.addView(
             txt(
-                fmtGrams(value) + " / " + fmtGrams(target) + " g",
+                fmtOneDecimal(value) + " / " + fmtOneDecimal(target) + " g",
                 TypeRole.LabelLarge.size,
                 c.onSecondaryContainer,
                 heavy = true
@@ -287,6 +293,16 @@ internal fun MainActivity.buildTodayPage(): View {
             LinearLayout.LayoutParams(MATCH, dp(8f)).apply { topMargin = dp(Space.s) }
         )
     }
+    // Sodium is a control ceiling, not a plan target: visually separate it and give the
+    // general-adult reference its own progress bar while keeping the same typographic scale.
+    val sodiumDivider = View(this).apply {
+        background = roundBg(withAlpha(c.onSecondaryContainer, 0.16f), Shape.FULL)
+    }
+    nutrientCard.addView(
+        sodiumDivider,
+        LinearLayout.LayoutParams(MATCH, dp(1f)).apply { topMargin = dp(Space.l) }
+    )
+    val sodiumReference = IntakeRules.SODIUM_DAILY_REFERENCE_MG
     val sodiumLine = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -296,8 +312,16 @@ internal fun MainActivity.buildTodayPage(): View {
         LinearLayout.LayoutParams(0, WRAP, 1f)
     )
     sodiumLine.addView(
+        m3StatusPill(
+            L.t("sodium_upper_limit_tag"),
+            withAlpha(c.onSecondaryContainer, 0.12f),
+            c.onSecondaryContainer
+        ),
+        LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(Space.s) }
+    )
+    sodiumLine.addView(
         txt(
-            fmtGrams(total.sodiumMg) + " mg",
+            fmtOneDecimal(total.sodiumMg) + " / " + fmtWhole(sodiumReference.toInt()) + " mg",
             TypeRole.LabelLarge.size,
             c.onSecondaryContainer,
             heavy = true
@@ -306,6 +330,24 @@ internal fun MainActivity.buildTodayPage(): View {
     nutrientCard.addView(
         sodiumLine,
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.m) }
+    )
+    val sodiumBar = BarView(this).apply {
+        trackColor = withAlpha(c.onSecondaryContainer, 0.16f)
+        fillColor = if (total.sodiumMg > sodiumReference) c.error else c.onSecondaryContainer
+        ratio = IntakeMath.progress(total.sodiumMg, sodiumReference).toFloat()
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    nutrientCard.addView(
+        sodiumBar,
+        LinearLayout.LayoutParams(MATCH, dp(8f)).apply { topMargin = dp(Space.s) }
+    )
+    nutrientCard.addView(
+        txt(
+            L.t("sodium_reference_note"),
+            TypeRole.BodySmall.size,
+            withAlpha(c.onSecondaryContainer, 0.78f)
+        ),
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) }
     )
     col.addView(nutrientCard, margin(bottom = Space.sectionGap))
 
@@ -317,6 +359,44 @@ internal fun MainActivity.buildTodayPage(): View {
     for ((mealIndex, meal) in Meal.entries.withIndex()) {
         val mealEntries = entries.filter { it.meal == meal }
         val mealTotal = byMeal[meal] ?: Nutrition.ZERO
+        val mealBottom = if (mealIndex == Meal.entries.lastIndex) 0f else Space.cardGap
+        val mealLabel = L.mealLabel(meal)
+        if (mealEntries.isEmpty()) {
+            // Compact single-line empty meal: no separate "0 kcal" or No entries block.
+            val compact = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(Size.listRowMin)
+                setPadding(dp(Space.l), dp(Space.xs), dp(Space.xs), dp(Space.xs))
+                background = roundBg(c.surfaceContainerLow, Shape.XL)
+            }
+            compact.addView(
+                ImageView(this).apply {
+                    setImageResource(mealIcon(meal))
+                    setColorFilter(c.primary)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(Size.icon), dp(Size.icon))
+            )
+            compact.addView(
+                txt(mealLabel, TypeRole.TitleMedium.size, c.onSurface, heavy = true),
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
+            )
+            compact.addView(
+                txt(L.t("no_entries"), TypeRole.BodyMedium.size, c.onSurfaceVariant),
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(Space.xs) }
+            )
+            compact.addView(
+                iconButton(
+                    R.drawable.ic_add,
+                    L.t("a11y_add_meal_format", mealLabel),
+                    c.primary
+                ) { openNewIntake(meal) },
+                LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin))
+            )
+            col.addView(compact, margin(bottom = mealBottom))
+            continue
+        }
         val card = m3Card(c.surfaceContainerLow, Shape.XL, Space.card)
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -332,31 +412,32 @@ internal fun MainActivity.buildTodayPage(): View {
             LinearLayout.LayoutParams(dp(Size.icon), dp(Size.icon))
         )
         head.addView(
-            txt(L.mealLabel(meal), TypeRole.TitleMedium.size, c.onSurface, heavy = true),
+            txt(mealLabel, TypeRole.TitleMedium.size, c.onSurface, heavy = true),
             LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
         )
         head.addView(
             txt(fmtKcal(mealTotal.kcal) + " " + L.t("kcal_unit"), TypeRole.LabelLarge.size, c.onSurface, heavy = true)
         )
-        card.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
-        if (mealEntries.isEmpty()) {
-            card.addView(
-                txt(L.t("no_entries"), TypeRole.BodyMedium.size, c.onSurfaceVariant).apply {
-                    setPadding(0, dp(Space.xs), 0, dp(Space.s))
-                },
-                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.xs) }
-            )
-        } else {
-            val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            for ((i, entry) in mealEntries.withIndex()) {
-                rows.addView(
-                    todayEntryRow(entry, i, mealEntries.size),
-                    LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = if (i == 0) 0 else dp(2f) }
-                )
+        head.addView(
+            iconButton(
+                R.drawable.ic_add,
+                L.t("a11y_add_meal_format", mealLabel),
+                c.primary
+            ) { openNewIntake(meal) },
+            LinearLayout.LayoutParams(dp(Size.touchMin), dp(Size.touchMin)).apply {
+                marginStart = dp(Space.xs)
             }
-            card.addView(rows, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) })
+        )
+        card.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((i, entry) in mealEntries.withIndex()) {
+            rows.addView(
+                todayEntryRow(entry, i, mealEntries.size),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = if (i == 0) 0 else dp(2f) }
+            )
         }
-        col.addView(card, margin(bottom = if (mealIndex == Meal.entries.lastIndex) 0f else Space.cardGap))
+        card.addView(rows, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(Space.s) })
+        col.addView(card, margin(bottom = mealBottom))
     }
     return scroll
 }
@@ -370,6 +451,15 @@ private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: In
     }
     val title = L.foodName(entry.foodKey, entry.foodName)
     val serving = L.foodServing(entry.foodKey, entry.serving)
+    val scaledAmount = IntakeRules.scaledServingAmount(serving, entry.quantity)
+    val multiplier = "×" + formatQuantity(entry.quantity)
+    val showMultiplier = abs(entry.quantity - 1.0) > 0.0001
+    val scaledText = scaledAmount?.let { fmtGrams(it.value) + " " + it.unit }
+    val amountSummary = when {
+        scaledText != null -> scaledText + if (showMultiplier) " · $multiplier" else ""
+        showMultiplier -> "$multiplier · $serving"
+        else -> serving
+    }
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -380,19 +470,38 @@ private fun MainActivity.todayEntryRow(entry: IntakeEntry, index: Int, count: In
         )
         isClickable = true
         isFocusable = true
-        contentDescription = "$title, ×${formatQuantity(entry.quantity)}, ${fmtKcal(entry.total.kcal)} ${L.t("kcal_unit")}"
+        contentDescription = "$title, $amountSummary, ${fmtKcal(entry.total.kcal)} ${L.t("kcal_unit")}"
         setOnClickListener { openEditIntake(entry.id) }
     }
     val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     textCol.addView(txt(title, TypeRole.BodyLarge.size, c.onSurface, medium = true))
-    textCol.addView(
-        txt(
-            "×" + formatQuantity(entry.quantity) + " · " + serving,
-            TypeRole.BodyMedium.size,
-            c.onSurfaceVariant
-        ),
-        LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
-    )
+    if (scaledText != null) {
+        val amountRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        amountRow.addView(
+            txt(scaledText, TypeRole.BodyMedium.size, c.onSurface, medium = true)
+        )
+        if (showMultiplier) {
+            amountRow.addView(
+                txt(" · $multiplier", TypeRole.BodySmall.size, c.onSurfaceVariant)
+            )
+        }
+        textCol.addView(
+            amountRow,
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
+        )
+    } else {
+        textCol.addView(
+            txt(
+                if (showMultiplier) "$multiplier · $serving" else serving,
+                TypeRole.BodyMedium.size,
+                c.onSurfaceVariant
+            ),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(Space.xxs) }
+        )
+    }
     row.addView(textCol, LinearLayout.LayoutParams(0, WRAP, 1f))
     row.addView(
         txt(

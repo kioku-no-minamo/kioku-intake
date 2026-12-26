@@ -325,6 +325,8 @@ fun Context.m3Button(
     iconRes: Int? = null,
     onPrimary: Boolean = false,
     danger: Boolean = false,
+    /** Stretch the pill to the caller's width (used by the paired Home quick actions). */
+    fillWidth: Boolean = false,
     onClick: () -> Unit
 ): FrameLayout {
     val baseFg = when (style) {
@@ -374,7 +376,10 @@ fun Context.m3Button(
         )
     }
     visual.addView(txt(label, TypeRole.LabelLarge.size, fg, heavy = true))
-    outer.addView(visual, FrameLayout.LayoutParams(WRAP, dp(Size.button), Gravity.CENTER))
+    outer.addView(
+        visual,
+        FrameLayout.LayoutParams(if (fillWidth) MATCH else WRAP, dp(Size.button), Gravity.CENTER)
+    )
     return outer
 }
 

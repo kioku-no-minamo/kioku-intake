@@ -4,12 +4,12 @@
 
 > 一个极简的离线摄入日志。数据仅保留于本设备。网络权限未声明。
 
-当前版本：**v0.7.0**（versionCode 8）。
+当前版本：**v0.7.1**（versionCode 9）。
 
 ## 当前能力
 
-- **Home 首页**：仿照 Kioku Ledger 的大标题结构，顶部显示品牌名 **Kioku Intake** 与副标题「离线摄入 · 逐日记录 / Offline intake · daily records」；下方 tonal 日期切换条、当日能量 primaryContainer hero、三大营养素进度与钠总量、四餐明细。底部导航标签为 Home / 首页。
-- **拍照 / 相册导入**：首页同一行两个语义明确的入口——相机图标 FILLED「拍照 / Take photo」直接调用系统相机；图片图标 TONAL「从相册导入 / From gallery」打开系统文档选择器。结果页和失败页也分别提供「重新拍摄 / Retake photo」与「从相册导入 / From gallery」。
+- **Home 首页**：仿照 Kioku Ledger 的大标题结构，顶部显示品牌名 **Kioku Intake** 与副标题「离线摄入 · 逐日记录 / Offline intake · daily records」；下方 tonal 日期切换条、当日能量 primaryContainer hero、三大营养素固定一位小数进度、独立的钠参考上限区（一般成人 2,000 mg/日，带进度条与「非个体化建议」注记）、四餐明细。空餐次压缩为单行并在右侧提供对应餐次 `+`，有记录时也保留餐次 `+` 直达新建；记录行把最终摄入量（如 `35 g`）放在前面，`×0.35` 作为次要倍率。底部导航标签为 Home / 首页。
+- **拍照 / 相册导入**：首页同一行两个等宽铺满、与卡片左右边缘齐平的 TONAL 入口——相机图标「拍照 / Take photo」直接调用系统相机；相册图标「从相册导入 / From gallery」打开系统图片选择器。两者视觉权重相同，亮色主操作留给右下角 FAB 与能量 hero；结果页和失败页仍分别提供「重新拍摄 / Retake photo」与「从相册导入 / From gallery」。
 - **摄入**：新建 / 编辑 / 删除；选择餐次与食物、调整份量、实时预览。
 - **食物库**：内置常见食物参考值与自定义食物管理；每条营养摘要含 **Na 钠（mg/份）**，自定义食物表单可输入并校验 0–50000 mg，内置 24 种参考值附带估算钠含量。
 - **计划**：每日能量与蛋白质 / 碳水 / 脂肪目标。
@@ -42,7 +42,7 @@ python tools\fetch_ocr_artifacts.py --check
 .\build.ps1
 ```
 
-默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.7.0.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖；拍摄通过系统相机 Intent，AI 导入只收文本/文件，不新增依赖或权限。
+默认使用 `C:\ProgramData\kioku-ledger-toolchain` 的 `kotlinc`、Android SDK 与 debug keystore；可通过 `KIOKU_TOOLCHAIN`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_PLATFORM`、`ANDROID_BUILD_TOOLS` 覆盖。产物为 `KiokuIntake-0.7.1.apk`。RapidOcrAndroidOnnx AAR（含四架构 ONNX/RapidOcr `.so` 与 PP-OCRv3 模型）和 ZXing core JAR 已 vendoring，构建不需要 Gradle，也不需要下载 OCR/条码依赖；拍摄通过系统相机 Intent，AI 导入只收文本/文件，不新增依赖或权限。
 
 Android SDK 路径直接可用时也可在 Termux / Linux 使用 `build.sh`。
 

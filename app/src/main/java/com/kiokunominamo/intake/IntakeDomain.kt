@@ -1,6 +1,24 @@
 package com.kiokunominamo.intake
 
 import kotlin.math.round
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
+
+/**
+ * Fixed one-decimal nutrient readout for the Home summary card. Snap via two decimals first
+ * (the stored/displayed input precision) so 11.0 × 0.35 shows 3.9 rather than binary-noise 3.8.
+ */
+internal fun fmtOneDecimal(value: Double): String {
+    if (!value.isFinite()) return "0.0"
+    return BigDecimal.valueOf(value)
+        .setScale(2, RoundingMode.HALF_UP)
+        .setScale(1, RoundingMode.HALF_UP)
+        .toPlainString()
+}
+
+/** Amount consumed when a serving's printed g/ml quantity is scaled by servings. */
+data class ScaledServingAmount(val value: Double, val unit: String)
 
 /**
  * Pure-Kotlin nutrition intake domain: no Android types, no external libraries.
@@ -189,6 +207,12 @@ object IntakeRules {
     const val FOOD_SODIUM_MIN = 0.0
     const val FOOD_SODIUM_MAX = 50_000.0
 
+    /**
+     * General-adult daily sodium reference ceiling (WHO guidance is below 2 g sodium/day).
+     * This is a non-personalized Home reference, not an editable plan target or medical advice.
+     */
+    const val SODIUM_DAILY_REFERENCE_MG = 2000.0
+
     /** Daily plan macros take at most one decimal place, per docs/PRODUCT.md. */
     const val PLAN_MACRO_DECIMALS = 1
     const val PLAN_KCAL_MIN = 1
@@ -213,6 +237,29 @@ object IntakeRules {
             return IntakeResult.Invalid(IntakeError.QUANTITY_OUT_OF_RANGE)
         }
         return IntakeResult.Valid(value)
+    }
+
+    private val SERVING_AMOUNT_REGEX = Regex(
+        "(?i)(?<![a-z])(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(毫升|ml|克|g)(?![a-z])"
+    )
+
+    /**
+     * Reads the printed gram/millilitre amount of one serving and scales it by [quantity].
+     * Examples: "100 g" ×0.35 -> 35 g; "1 碗（150 g）" ×0.5 -> 75 g; "1 杯（300 ml）" -> ml.
+     * Returns null when the serving text has no unambiguous g/ml amount (e.g. "1 份" or "5 mg").
+     */
+    fun scaledServingAmount(serving: String, quantity: Double): ScaledServingAmount? {
+        if (!quantity.isFinite() || quantity <= 0.0) return null
+        val match = SERVING_AMOUNT_REGEX.find(serving) ?: return null
+        val base = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+        val unit = when (match.groupValues[2].lowercase(Locale.ROOT)) {
+            "g", "克" -> "g"
+            "ml", "毫升" -> "ml"
+            else -> return null
+        }
+        val value = base * quantity
+        if (!value.isFinite() || value <= 0.0) return null
+        return ScaledServingAmount(value, unit)
     }
 
     /**

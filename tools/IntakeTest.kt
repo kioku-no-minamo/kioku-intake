@@ -441,6 +441,41 @@ fun main() {
             SeedFoods.byKey["latte"]?.builtInKey == "latte" && SeedFoods.byKey["not_a_food"] == null
     )
 
+    // ---- Home readout polish: fixed decimals, scaled serving amount, sodium ceiling ----
+    check(
+        "fmtOneDecimal pads whole numbers and rounds to one place",
+        fmtOneDecimal(0.0) == "0.0" && fmtOneDecimal(2.8) == "2.8" &&
+            fmtOneDecimal(100.0) == "100.0" && fmtOneDecimal(3.85) == "3.9" &&
+            fmtOneDecimal(21.38) == "21.4" && fmtOneDecimal(11.0 * 0.35) == "3.9" &&
+            fmtOneDecimal(61.1 * 0.35) == "21.4" && fmtOneDecimal(8.0 * 0.35) == "2.8"
+    )
+    val scaledGrams = IntakeRules.scaledServingAmount("100 g", 0.35)
+    check(
+        "scaledServingAmount: printed 100 g × 0.35 becomes 35 g",
+        scaledGrams == ScaledServingAmount(35.0, "g")
+    )
+    check(
+        "scaledServingAmount: parenthesised grams, Chinese 克, ml and commas",
+        IntakeRules.scaledServingAmount("1 碗（150 g）", 0.5) == ScaledServingAmount(75.0, "g") &&
+            IntakeRules.scaledServingAmount("1 个（50g）", 0.3) == ScaledServingAmount(15.0, "g") &&
+            IntakeRules.scaledServingAmount("150 克", 0.5) == ScaledServingAmount(75.0, "g") &&
+            IntakeRules.scaledServingAmount("1 杯（300 ml）", 0.35) == ScaledServingAmount(105.0, "ml") &&
+            IntakeRules.scaledServingAmount("1,000 g", 0.1) == ScaledServingAmount(100.0, "g")
+    )
+    check(
+        "scaledServingAmount: no unit, mg and kg are not treated as grams",
+        IntakeRules.scaledServingAmount("1 份", 0.5) == null &&
+            IntakeRules.scaledServingAmount("5 mg", 1.0) == null &&
+            IntakeRules.scaledServingAmount("1 kg", 1.0) == null &&
+            IntakeRules.scaledServingAmount("100 g", 0.0) == null
+    )
+    check(
+        "Home sodium reference is a non-personalized 2000 mg ceiling",
+        IntakeRules.SODIUM_DAILY_REFERENCE_MG == 2000.0 &&
+            IntakeMath.progress(1000.0, IntakeRules.SODIUM_DAILY_REFERENCE_MG) == 0.5 &&
+            IntakeMath.progress(2500.0, IntakeRules.SODIUM_DAILY_REFERENCE_MG) == 1.0
+    )
+
     // ---- AI intake import: pure protocol, validation, editing, duplicates, prompt ----
     val aiRaw = """
         这是外部模型的说明，不是 JSON。

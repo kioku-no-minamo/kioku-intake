@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.7.1 · 2026-12-26
+
+### Home 视觉权重与快捷入口
+
+- `m3Button`新增`fillWidth`；Home「Take photo」「From gallery」两个外层仍各占半宽，内层胶囊现在**铺满至卡片左右边缘**（左[42..529]、右[550..1038]，与营养/餐次卡同一边界，中间8dp gap）。
+- 两个快捷入口统一为**TONAL**（相机/相册图标同权），去掉原本最亮的FILLED浅沙色胶囊；高权重只留给能量hero与右下FAB，日常手动添加不再被抢戏。操作语义不变：Take photo调用系统相机，From gallery打开图片选择器。
+- 「From gallery」图标由扫码感的`ic_scan`改为`ic_gallery`（Material `photo_library`），与文案/实际“从相册选图后OCR”一致。
+
+### Home 营养卡读感
+
+- Protein / Carbs / Fat / Sodium 当前值与三大目标统一固定一位小数（`fmtOneDecimal`）：截图场景 `11.0×0.35=3.85 → 3.9`、`61.1×0.35=21.385 → 21.4`、`8.0×0.35=2.8 → 2.8`，目标显示`100.0 g / 250.0 g / 65.0 g`，不再混用两位/一位/去尾0。实现先按两位小数HALF_UP吸附再取一位，避免双精度`3.8499…`误显3.8。
+- Sodium与三大宏量做轻量区分：细分隔线之后独立一行，新增「Upper limit / 参考上限」胶囊、`2.8 / 2,000 mg`、独立进度条与「Reference ceiling for general adults; not personalized advice / 一般成人参考上限，非个体化建议」。`IntakeRules.SODIUM_DAILY_REFERENCE_MG = 2000.0`为固定Home参考（基于WHO一般成人<2g钠/日），**不写入DailyPlan、不改DB**；超过时进度条用`c.error`。此参考不是个人目标或医疗建议。
+
+### 餐次与份量扫读
+
+- 空餐次改为**56dp单行卡**：餐次图标+标题+`No entries`+右侧48dp `+`，去掉独立0kcal/空文案行；每个非空餐次头部同样有`+`。`openNewIntake(meal: Meal? = null)`让按钮直达已预选该餐次的新摄入（模拟器实测点Lunch的+后Lunch为selected）。FAB仍保留并沿用默认餐次推断。
+- 记录行与AI草稿卡用`IntakeRules.scaledServingAmount(serving, quantity)`解析份量描述内的g/克/ml/毫升并乘以份数：Home从`×0.35 · 100 g`改为前置突出 **`35 g`** + 次要`· ×0.35`；`1 碗（150 g）`×0.5→`75 g`、`1 杯（300 ml）`×0.35→`105 ml`；无g/ml（如`1份`）或`mg/kg`不会误解析，回退原份量/倍率。份数为1时省略×1。
+- 模拟器以 `Oats, serving100g, servings0.35, kcal382.89, protein11, carbs61.1, fat8, sodium8` 导入，Home显示 **134 kcal / 3.9 / 21.4 / 2.8 / 2.8，Sodium 2.8 / 2,000 mg**，空早餐/午餐/加餐为单行，晚餐显示`35 g · ×0.35`；截图`shots/v071_home.png`、`v071_home_meals.png`。
+
+### 验证与产物
+
+- 最终`KiokuIntake-0.7.1.apk`：**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；versionCode9 / versionName0.7.1；v2/v3签名通过，`aapt2 dump permissions`仍仅package行（零权限、无INTERNET）。
+- 测试：shared29、domain **91 passed**（55 + AI31 + 本轮5：固定小数/四组份量解析/无单位与mg/kg排除/钠参考与progress）、OCR386、i18n **252/252**、M3E27/40 Rounded/zero permissions、icons37、资产校验与`git diff --check`通过。
+- Android17模拟器：从空数据经AI分享载入并导入单条，验证Home深浅色（本轮最终截图深色）、快捷按钮铺满、无FILLED抢焦、photo_library图标、小数一致、钠参考行/进度/说明、空餐次单行、Dinner行最终35g前置、Lunch `+`直达预选；无崩溃。完整记录见[VERIFICATION.md](VERIFICATION.md)。
+- 已`adb -s 192.168.1.1:9999 install -r`部署实体PLZ110（重连无线adb后Success；versionCode8→9，保留数据），启动确认Home新布局、固定`0.0`精度、钠参考与齐边TONAL按钮；截图`shots/v071_plz110_home.png`。
+
 ## v0.7.0 · 2026-12-25
 
 ### AI 摄入导入（参考 Kioku Ledger 的离线 AI 账单导入）

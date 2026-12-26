@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.7.0`，versionCode 8。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.7.1`，versionCode 9。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -70,7 +70,7 @@
 ## 界面与设计约束
 
 - 每屏（Home / Editor / Foods / Plan / Settings等等）恰好一个 `primaryContainer` hero；`tools/check_m3e.py` 静态计数。
-- Home：模仿Kioku Ledger大标题——DisplaySmall heavy `Kioku Intake` + TitleMedium onSurfaceVariant副标题；下方surfaceContainerHigh tonal全圆日期切换条；hero非对称`[XXL, XXL, L, XXL]`；同一行两个等权操作按钮（FILLED相机「拍照」/TONAL相册「从相册导入」）；营养卡为`secondaryContainer`+`XLPlus 32`，含三项计划进度与无目标的Sodium mg总量；餐次为`surfaceContainerLow`+`XL 28`，内嵌`surfaceContainerHigh`+`L 16`分段行。底部标签`tab_today`显示Home/首页（内部枚举仍叫TODAY）。
+- Home：模仿Kioku Ledger大标题——DisplaySmall heavy `Kioku Intake` + TitleMedium onSurfaceVariant副标题；下方surfaceContainerHigh tonal全圆日期切换条；hero非对称`[XXL, XXL, L, XXL]`；同一行两个等权、铺满到卡片边缘的TONAL快捷按钮（相机「拍照」`ic_camera` / 相册`ic_gallery`「从相册导入」）；两者等权，FAB与hero保持唯一高权重。营养卡为`secondaryContainer`+`XLPlus 32`：三项计划进度用`fmtOneDecimal`（值/目标都固定一位小数），末项用细分隔线区分Sodium：`Upper limit`状态胶囊、`当前 / 2,000 mg`、独立进度条与「一般成人参考上限，非个体化建议」；`IntakeRules.SODIUM_DAILY_REFERENCE_MG=2000`为固定Home参考，不进DailyPlan/DB；超上限进度条用`c.error`。餐次为`surfaceContainerLow`+`XL 28`：空餐次为56dp单行卡（图标+餐名+No entries+餐次`+`），非空卡头也有餐次`+`调用`openNewIntake(meal)`；内嵌`surfaceContainerHigh`+`L 16`分段行。记录行把`IntakeRules.scaledServingAmount(serving,quantity)`的最终g/ml（如35g）用onSurface medium前置，`×0.35`为BodySmall次要信息；无法解析g/ml时回退原份量文案。底部标签`tab_today`显示Home/首页（内部枚举仍叫TODAY）。
 - 计划：hero 能量目标；`tertiaryContainer` 宏量目标卡；计划编辑用 `surfaceContainerLow` 分组 + full-round fields。
 - 食物库：hero 总数；自定义 / 内置分组；内置行无点击反馈，自定义行可点编辑并带独立删除按钮。
 - 设置：hero 当前外观；主题 chip 选中 FULL + check + secondaryContainer；connected group 用于互斥颜色模式/语言；AMOLED 只经共享 `AppearanceRules/ThemeResolver` 生效。

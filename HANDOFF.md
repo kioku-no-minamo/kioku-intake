@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 版本 **v0.7.0 / versionCode 8**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
+- 版本 **v0.7.1 / versionCode 9**；分支 `main`。远端 `aliyun`、`github`、`termux` 为独立副本；Termux 是带工作树的 `receive.denyCurrentBranch=updateInstead` 仓库。
 - 范围与验收基线：[docs/PRODUCT.md](docs/PRODUCT.md)。架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。验证：[docs/VERIFICATION.md](docs/VERIFICATION.md)。OCR/条码设计：[docs/OCR.md](docs/OCR.md)。离线AI摄入导入：[docs/AI_IMPORT.md](docs/AI_IMPORT.md)。GB28050完整前后报告：[docs/OCR_BENCHMARK_GB28050.md](docs/OCR_BENCHMARK_GB28050.md)。
 - 强制规范在 `shared/docs/`（submodule），`docs/INTAKE_STYLE.md` 为副本。
 
@@ -17,7 +17,7 @@ python tools\fetch_ocr_artifacts.py --check
 python tools\check_i18n.py
 python tools\check_m3e.py
 python tools\fetch_material_icons.py --check
-.\build.ps1                            # -> KiokuIntake-0.7.0.apk
+.\build.ps1                            # -> KiokuIntake-0.7.1.apk
 ```
 
 ## 接手注意
@@ -38,14 +38,15 @@ python tools\fetch_material_icons.py --check
 - `OcrLineRepair`任何改动行置信度强制≤64。`OcrParser`宏量提取会遍历段内全部数字候选，避免噪声前缀卡死。名称只把显式`食品名称/产品名称/产品品名`等保留到UI；启发式标题只留在纯parser测试，UI会清空。
 - `BarcodeScanner.scan`用ZXing core纯Java扫描同一增强图；4方向、EAN13/EAN8/UPCA/UPCE/Code128，返回`BarcodeResult`。ScanPage显示可选择的条码数字卡；不写DB。条码也是worker内完成，不占父进程native。没有新增权限。
 - **拍摄**：Today FILLED `startCameraCapture()` → `ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT`。`CaptureFileProvider`（`capturefiles`, exported=false, grantUriPermissions=true）只服务私有`cacheDir/ocr-captures`并由Activity校验清理；相机拿单文件临时写grant，无CAMERA/存储权限。结果`REQUEST_OCR_CAMERA=4202`进入同一`startOcr(uri)`；取消/重拍/相册/返回/保存/新建/onDestroy清缓存，`onSaveInstanceState`保存当前缓存名。Ready/Failed有Retake photo。不要改成公共相册输出或加CAMERA权限（系统相机Intent不需要）。这一步是系统相机UI，不是自绘Camera2。
-- **Home/入口**：`buildTodayPage()`顶部`pageTitle(app_name,tagline)`（Kioku Intake + 离线摄入·逐日记录）；日期为Ledger式tonal全圆切换条；拍照/相册两按钮放同一行等权，文案「拍照/Take photo」「从相册导入/From gallery」；内部枚举仍叫TODAY，但用户可见底部标签/页面为Home/首页。不要改回竖排或含混的Scan nutrition label。
+- **Home/入口**：`buildTodayPage()`顶部`pageTitle(app_name,tagline)`（Kioku Intake + 离线摄入·逐日记录）；日期为Ledger式tonal全圆切换条；拍照/相册两按钮同一行、`fillWidth=true`铺满到卡片边缘、均为TONAL等权（相册图标用`ic_gallery`/photo_library，不是`ic_scan`），文案「拍照/Take photo」「从相册导入/From gallery」；高权重留给hero与FAB。内部枚举仍叫TODAY，但用户可见底部标签/页面为Home/首页。不要改回竖排、FILLED相机、窄胶囊或含混的Scan nutrition label。v0.7.1 Home：`fmtOneDecimal`修值/目标固定一位；Sodium有`Upper limit`胶囊+`2,000 mg`参考上限+独立bar+非个体化注记（`SODIUM_DAILY_REFERENCE_MG`不进DailyPlan）；空餐次56dp单行带`+`、非空餐次头也带`+`均调`openNewIntake(meal)`；记录行用`IntakeRules.scaledServingAmount`把最终g/ml前置，`×0.35`降为次要。
 - **钠**：`Nutrition.sodiumMg:Double=0`贯穿缩放/加减/汇总/DB/UI。内置24条有估算mg；`validateCustomFood`尾参`sodiumText`默认"0"兼容旧调用，Dialog/ScanPage必须传第7参；`FOOD_SODIUM_MAX=50000`。`OcrDraft.sodiumMg/sodiumConfidence`尾字段，present/review共7项；`extractSodium`仅接受mg/毫克/㎎；`OcrResultPolicy`多表cap钠。Home显示当日钠mg无目标；Foods/Editor摘要四营养素字符串占位符4个。
 - **竖排矿物合并框（v0.6.1）**：RapidOCR可能把`钠磷钾镁铁锌`压成一个高473px的box。不要用旧`sameDetectedLabel`（同OTHER+几何即合并）否则钠锚点被fiber吞掉。`splitStackedLabels`将完整可分词且高≥2.2中位行的框按位置拆，只保留营养锚点，合成piece带`stacked=true`使用1.25倍容差；去重必须同文本或同主宏量kind。实际`IMG20261225185647.jpg`：钠=8mg conf78，fiber=10.0g；真实框/输出在`shots/ocr_benchmark/new_photo_probe_v061.json`，UI截图`v061_newphoto_fields.png`。
 - **结果页动作区**：Save FILLED整行；下方Retake/From gallery两TONAL等宽同排；Cancel TEXT独立居中整行。不要恢复重拍左挂/相册与取消混排。
 
 ## 已交付产物
 
-- **v0.7.0**：`KiokuIntake-0.7.0.apk`，**51,413,939 bytes**，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；v2/v3通过，零权限；shared29/domain86/OCR386/i18n249/M3E27/icons37/资产通过。新增离线AI摄入导入；模拟器实测Prompt/clipboard错误路径、SAF、前台/冷启动share、2合法+1缺sodium→补全→事务导入3条、Home 760kcal/770mg、重复提示与expected_kcal警告；**已部署实体PLZ110（versionCode8，install -r保留数据，Settings新AI区块实机确认）**；详见VERIFICATION。
+- **v0.7.1**：`KiokuIntake-0.7.1.apk`，**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；v2/v3通过，零权限；shared29/domain91/OCR386/i18n252/M3E27/icons37/资产通过。Home打磨：快捷按钮铺满+TONAL等权、photo_library图标、固定一位小数、钠2,000mg参考上限/bar/注记、空餐次单行+直达餐次+、最终35g前置。模拟器用Oats×0.35场景实测并截图`v071_home.png`、`v071_home_meals.png`；**已部署实体PLZ110（versionCode9，install -r保留数据，Home实机确认；设备当前0 entries）**。
+- **v0.7.0**：`KiokuIntake-0.7.0.apk`，51,413,939 bytes，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；shared29/domain86/OCR386/i18n249/M3E27；新增离线AI摄入导入；模拟器Prompt/clipboard/SAF/share/补全/事务导入验证；曾部署实体PLZ110 v8，已被v0.7.1取代。
 - **v0.6.1**：`KiokuIntake-0.6.1.apk`，51,368,883 bytes，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；shared29/domain55/OCR386/i18n175/M3E25；修复结果页动作区与竖排钠框缺失；曾部署实体PLZ110 v7，已被v0.7.0取代。
 - **v0.6.0**：`KiokuIntake-0.6.0.apk`，51,368,883 bytes，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；shared29/domain55/OCR380/i18n175；模拟器v0.5→v0.6迁移与R005钠160验证；曾部署实体PLZ110 v6，已被v0.6.1取代。
 - **v0.5.0**：`KiokuIntake-0.5.0.apk`，51,364,787 bytes，SHA-256 `F6A8FADBF415C41DA16B489D9F44624FE5D384344F32ADBDE6FF193E89D8935A`；相机拍摄已验证，已由v0.6界面/钠升级取代但算法沿用。

@@ -2,6 +2,25 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.7.1 · Home 打磨（按钮/精度/钠参考/空餐次/克重）
+
+最终产物：**`KiokuIntake-0.7.1.apk`，51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；versionCode9 / versionName0.7.1；v2/v3签名通过、`aapt2 dump permissions`仅package（零权限）。本轮无DB schema或依赖变化。
+
+### 自动检查
+
+- shared29；domain **91 passed**（原86 + 本轮5组）：`fmtOneDecimal`固定一位且`11.0×0.35→3.9`、`61.1×0.35→21.4`；`scaledServingAmount`的100g×0.35→35g/带括号克重/中文克/ml/千分位/无单位/mg/kg/0份；`SODIUM_DAILY_REFERENCE_MG=2000`与progress=0.5/1.0；`fmtOneDecimal(3.85)`由两位吸附再取一位，修复双精度3.8499误显3.8。OCR386；i18n **252/252**（新增sodium上限与餐次a11y）；M3E27 files/每页唯一hero/40 Rounded/零权限；icons37/资产校验/`git diff --check`通过。
+
+### 最终APK实际UI（Android17模拟器，深色系统）
+
+- 清空模拟器测试数据后通过AI分享导入单条`Oats, serving100g, servings0.35, kcal382.89, protein11, carbs61.1, fat8, sodium8`（模拟用户截图中的一餐场景）；Home显示`134 kcal`，四餐中仅Dinner有记录。截图`shots/v071_home.png`（顶部）与`v071_home_meals.png`（餐次）。
+- **按钮**：Take photo/From gallery外层仍各占半宽，视觉胶囊现在铺满至[42..529]/[550..1038]（左右边界与卡片42..1038一致）。两者均TONAL等权，原浅沙FILLED消失，视觉焦点回到134kcal hero与FAB；相册按钮图标已由scan改为`photo_library`（截图中清晰为叠放相片）。结果页/失败页图标/文案保持。
+- **营养精度**：Protein `3.9 / 100.0 g`、Carbs `21.4 / 250.0 g`、Fat `2.8 / 65.0 g`、Sodium `2.8 / 2,000 mg`；原来3.85/21.38/2.8/2.8混排消失，目标也有固定`.0`。初次编译实测11×0.35显示3.8，已改用两位HALF_UP吸附后取一位并回归为3.9。
+- **Sodium**：薄分隔线后独立「Sodium + Upper limit胶囊 + 2.8 / 2,000 mg」行，下方有对应0–2000进度条与单行注记`Reference ceiling for general adults; not personalized advice`；达到/超过参考时ratio=1（超限fill用error色）。截图见上；代码中该参考不进入DailyPlan/DB，不改计划页。
+- **空餐次/直达**：Breakfast、Lunch、Snack均为单行：餐次图标+标题+`No entries`+右侧`+`；Dinner卡头也有`+`。实际点击`Add Lunch intake`，编辑器顶部New intake里`Lunch`的selected=true，其余false；返回不改数据。截图`v071_home_meals.png`、`v071_editor_from_lunch.xml`。
+- **最终克重**：Dinner的Oats行显示`35 g`（onSurface medium）后跟次要`· ×0.35`，右侧134 kcal；不再是以`×0.35 · 100 g`开头。AI草稿卡也显示`35 g · ×0.35`。原始`×0.35`信息未丢失；当无法解析g/ml时回退原文。截图与`v071_ai_preview.xml`。
+- AndroidRuntime/SQLite无崩溃；`v071_home.xml`可核对数值与控件边界。测试后系统恢复由用户设备自行决定，模拟器仅本机验证。
+- **实体PLZ110**：安装前无线adb掉线，重连`192.168.1.1:9999`后`install -r KiokuIntake-0.7.1.apk`成功（versionCode8/0.7.0→**9/0.7.1**，lastUpdateTime 2026-12-26 09:46:17，保留数据）。启动后主Activity恢复，实机0 entries（安装前后设备数据为空）；截图`shots/v071_plz110_home.png`核对快捷按钮与卡片齐边、均为TONAL、photo_library图标、`0.0 / 100.0 g`等固定一位读法、Sodium `0.0 / 2,000 mg`+Upper limit+参考说明。设备空数据，未在真机创建记录；134kcal单餐场景在模拟器实测。
+
 ## v0.7.0 · 离线 AI 摄入导入
 
 最终产物：**`KiokuIntake-0.7.0.apk`，51,413,939 bytes**，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；versionCode8 / versionName0.7.0；apksigner v2/v3通过；`aapt2 dump permissions`仅`package: com.kiokunominamo.intake`（**仍然零权限，无INTERNET**）。Manifest只增加`launchMode=singleTop`与`ACTION_SEND text/plain`声明；没有AI SDK、网络库或新Gradle/AndroidX依赖。

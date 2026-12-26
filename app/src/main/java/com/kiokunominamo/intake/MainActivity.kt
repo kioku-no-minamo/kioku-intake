@@ -371,11 +371,11 @@ class MainActivity : Activity() {
         render(true)
     }
 
-    internal fun openNewIntake() {
+    internal fun openNewIntake(meal: Meal? = null) {
         cleanupCaptureFiles()
         screen = Screen.TODAY
         editorEntryId = null
-        editorMeal = defaultMealForNow()
+        editorMeal = meal ?: defaultMealForNow()
         editorFood = null
         editorSelectingFood = true
         editorQuery = ""
