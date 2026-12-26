@@ -5,7 +5,7 @@
 - 纯 Android framework：`Activity` + 手写 View，Kotlin，无 AndroidX、Compose、Material Components。
 - 无 Gradle：`build.ps1` / `build.sh` 直接用 aapt2 → javac(R) → kotlinc → d8 → zipalign → apksigner。
 - `shared/` 是 `kioku-design` git submodule（v0.1.1）。App 只消费共享 token/颜色/弹簧，不修改共享仓库。
-- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.8.0`，versionCode 10。
+- minSdk 26，targetSdk 36，compileSdk android-37.0；包名 `com.kiokunominamo.intake`，版本 `0.9.0`，versionCode 11。
 - 无 `INTERNET` 权限、`allowBackup=false`。
 - v0.4.0 内置 RapidOcrAndroidOnnx 1.3.0（Apache-2.0）离线 OCR + ZXing core 3.5.3（Apache-2.0，纯Java）条码：AAR在`third_party/ocr/`，ZXing JAR在`third_party/barcode/`，二者编入同一DEX；四ABI `libonnxruntime.so`+`libRapidOcr.so`、PP-OCRv3 det/rec与v2 cls模型、字典从AAR打进APK。OCR只在私有`:ocr` provider进程运行。v0.2 Tesseract已移除。除OCR/条码依赖外仍无第三方运行库。
 
@@ -13,7 +13,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
-| `IntakeDomain.kt` | 纯 Kotlin 模型 `Meal/Nutrition/Food/IntakeEntry/DailyPlan`、`IntakeRules`、`IntakeMath` |
+| `IntakeDomain.kt` | 纯 Kotlin 模型 `Meal/Nutrition/Food/IntakeEntry/DailyPlan/FoodUnit/FoodBarcode/MealTemplate/BodyLog`、`IntakeRules`、`IntakeMath` |
 | `SeedFoods.kt` | 24 个内置食物的稳定 key、中文 fallback 与每份参考营养值 |
 | `L.kt` | 中 / 英文运行时文案与内置食物本地化；`COPY_STYLE` 约束 |
 | `IntakeStore.kt` | `SQLiteOpenHelper` 持久化、自定义食物 CRUD、摄入 upsert、计划、`IntakeSettings` |
@@ -22,6 +22,11 @@
 | `BarcodePage.kt` | 纯ZXing条码页：命中/未命中/失败三态、食物绑定搜索、多条码增删、直达已选食物编辑器 |
 | `Backup.kt` | 纯Kotlin完整JSON备份编解码与CSV分析表（逐日汇总+逐条合计） |
 | `BackupPage.kt` | Settings数据区块、SAF JSON导出/导入、CSV导出、恢复确认/回滚提示 |
+| `TemplatesPage.kt` | 本地组合餐模板列表/编辑：原料选食物、目标g/ml调整、整体或展开写入 |
+| `Trends.kt` | 纯Kotlin趋势聚合：7/30日序列、有记录日均值、宏量能量占比、体重序列/变化、饮水均值 |
+| `TrendCharts.kt` | 原生Canvas热量柱状图（目标虚线）、宏量堆叠占比条、体重折线 |
+| `TrendsPage.kt` | Trends页面：7/30切换、hero、宏量/钠卡、体重饮水记录与保存 |
+| `OcrConversions.kt` | 纯Kotlin OCR换算：kJ↔kcal、每100g/mL↔每份、GB28050 NRV辅助回算、Review降级 |
 | `AppTheme.kt` | 共享 `ThemeResolver` 的 Android 桥；API 31+ 读取 system Dynamic Color |
 | `Motion.kt`、`SpringValue.kt` | 从 Ledger 适配的薄 Android 动效层；曲线/token 全部来自 `shared` |
 | `UiKit.kt` | `txt`（TypeRole）、字体回退链、形状/ripple/corner helpers、`BarView`、`ToggleView`、M3E 按钮 / chip / connected group / section header / full-round field |
@@ -51,15 +56,17 @@
 - `AiImportPage`：Prompt弹窗三上下文开关；唯一hero计数；可导入默认all selected、逐行ToggleView/全选/清空；待补全逐条原因与同一编辑表单；`MdDialog`支持内容显式高度，使10字段编辑表单在固定高度ScrollView内可滚动、Save/Cancel固定。确认后`IntakeStore.insertEntries`在单事务逐条插入，失败回滚；成功清草稿回Home（优先今天，否则首日）并弹条数。无自动备份/导入历史；session仅Activity内存。
 - `AiPrompt`按`L.lang`生成中/英文提示词，只注入用户选的当前日期、24条内置参考与可选自定义食物名称/每份营养；枚举食物营养为估算，提示词禁止编造日期/餐次并要求不确定填null。完整协议与隐私边界见 [AI_IMPORT.md](AI_IMPORT.md)。
 
-## 数据模型与 SQLite（schema 3）
+## 数据模型与 SQLite（schema 4）
 
 `kioku-intake.db`：
 
 - `foods(id, built_in_key, name, serving, kcal, protein, carbs, fat, sodium, archived)`：v0.8新增`archived`；自定义食物删除变为软归档（`archived=1`），`foods()`默认过滤但历史/备份保留。
 - `food_barcodes(id, food_id, code UNIQUE, format, created_at)`：一食物多条码、一条码仅一个有效食物；`food_units(id, food_id, label, amount, unit, sort_order)`：常用换算单位，unit仅g/ml。
 - `entries(..., unit_fat, unit_sodium, created_at)`：v0.6新增 `unit_sodium` mg快照。`Nutrition` 新增 `sodiumMg:Double=0`，`scaled/plus/minus/summarize/totalsByMeal/isZero` 都包含钠。`IntakeEntry.total = unit × quantity` 仍不落库。
-- `DB_VERSION=2`；`onUpgrade` 对旧schema1仅 `ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT 0`，不删数据、按 built_in_key 回填24条内置钠；旧自定义食物/旧摄入快照没有钠历史，保持中性的0 mg。迁移已在模拟器 v0.5→v0.6 实测：既有70kcal Egg摄入保留，Today 70→加新Egg后140kcal、钠总量71mg。
+- `DB_VERSION=4`；`onUpgrade` 逐级纯增量迁移：v0.6加钠列并回填内置钠（旧快照钠为0），v0.8加`archived/sodium_mg`与新表，v0.9加模板与身体记录表。均不删数据；模拟器实测v0.7.1 schema2→v0.8 schema3保留134kcal/旧钠，v0.8 schema3→v0.9 schema4保留条码、常用单位、钠上限及摄入。
 - `plan(id=1, kcal, protein, carbs, fat, sodium_mg)`：v0.8新增可空`sodium_mg`；`DailyPlan.sodiumLimitMg=null`沿用一般成人2,000mg参考，填写1–50000mg则Home Sodium采用个人上限。
+- `meal_templates(id, name, created_at, updated_at)` + `meal_template_items(id, template_id, food_id, quantity, sort_order)`：v0.9；模板项只存 foodId+quantity（0.01–50），实时按当前食物营养汇总；删除/编辑模板不影响已写入的摄入。
+- `body_logs(epoch_day PRIMARY KEY, weight_kg, water_ml)`：v0.9；同一天一行、两值均可空；趋势页只编辑今天、按周期查询历史。
 
 写入约束：
 
@@ -67,7 +74,7 @@
 - 自定义食物：name 1–60、serving 1–30 字符；kcal 0–5000；每个宏量 0–1000 g；kcal/宏量最多两位小数。
 - 计划：kcal 整数 1–20000；宏量 0–2000 g，最多一位小数。
 - `deleteCustomFood(id)` 只作用于 `built_in_key IS NULL` 的自定义食物，不级联删除摄入；因此快照保留。
-- v0.8 `deleteCustomFood` 实现为自定义食物软归档；`IntakeStore.replaceAll(payload)`在单事务内替换 foods/barcodes/units/entries/plan，失败回滚。
+- v0.8 `deleteCustomFood` 实现为自定义食物软归档；`IntakeStore.replaceAll(payload)`在单事务内替换 foods/barcodes/units/entries/plan/templates/body_logs，失败回滚。JSON备份v1为向后兼容扩展：`templates`/`body_logs`缺失时按空导入。
 - 输入在领域层校验；UI 映射 `IntakeError` 为事实型本地化错误，不写入非法值。
 
 偏好单独存 `SharedPreferences("kioku-intake")`：`theme_preset`、`dynamic_color`（默认 true）、`color_mode`（默认 system）、`amoled_dark`（默认 false）、`language`（system/zh/en）。不进入摄入数据。
@@ -75,7 +82,7 @@
 ## 界面与设计约束
 
 - 每屏（Home / Editor / Foods / Plan / Settings等等）恰好一个 `primaryContainer` hero；`tools/check_m3e.py` 静态计数。
-- Home：模仿Kioku Ledger大标题——DisplaySmall heavy `Kioku Intake` + TitleMedium onSurfaceVariant副标题；下方surfaceContainerHigh tonal全圆日期切换条；hero非对称`[XXL, XXL, L, XXL]`；同一行两个等权、铺满到卡片边缘的TONAL快捷按钮（相机「拍照」`ic_camera` / 相册`ic_gallery`「从相册导入」）；两者等权，FAB与hero保持唯一高权重。营养卡为`secondaryContainer`+`XLPlus 32`：三项计划进度用`fmtOneDecimal`（值/目标都固定一位小数），末项用细分隔线区分Sodium：`Upper limit`状态胶囊、`当前 / 2,000 mg`、独立进度条与「一般成人参考上限，非个体化建议」；`IntakeRules.SODIUM_DAILY_REFERENCE_MG=2000`为固定Home参考，不进DailyPlan/DB；超上限进度条用`c.error`。餐次为`surfaceContainerLow`+`XL 28`：空餐次为56dp单行卡（图标+餐名+No entries+餐次`+`），非空卡头也有餐次`+`调用`openNewIntake(meal)`；内嵌`surfaceContainerHigh`+`L 16`分段行。记录行把`IntakeRules.scaledServingAmount(serving,quantity)`的最终g/ml（如35g）用onSurface medium前置，`×0.35`为BodySmall次要信息；无法解析g/ml时回退原份量文案。底部标签`tab_today`显示Home/首页（内部枚举仍叫TODAY）。
+- Home：模仿Kioku Ledger大标题——DisplaySmall heavy `Kioku Intake` + TitleMedium onSurfaceVariant副标题；下方surfaceContainerHigh tonal全圆日期切换条；hero非对称`[XXL, XXL, L, XXL]`；同一行两个等权、铺满到卡片边缘的TONAL快捷按钮（相机「拍照」`ic_camera` / 相册`ic_gallery`「从相册导入」）；两者等权，FAB与hero保持唯一高权重。营养卡为`secondaryContainer`+`XLPlus 32`：三项计划进度用`fmtOneDecimal`（值/目标都固定一位小数），末项Sodium在计划未设上限时显示`Upper limit`+2,000mg参考，设置后显示`Daily limit`并采用`plan.sodium_mg`；有独立进度条与说明，超上限进度条用`c.error`。Meals标题行提供「扫条码记一顿」与计数。餐次为`surfaceContainerLow`+`XL 28`：空餐次为单行卡（图标+餐名+No entries+复制上一次+餐次`+`），非空卡头也有复制/餐次`+`；内嵌`surfaceContainerHigh`+`L 16`分段行。记录行把`IntakeRules.scaledServingAmount(serving,quantity)`的最终g/ml（如35g）用onSurface medium前置，`×0.35`为BodySmall次要信息；无法解析g/ml时回退原份量文案。底部5个标签为Home/Plan/Trends/Foods/Settings。
 - 计划：hero 能量目标；`tertiaryContainer` 宏量目标卡；计划编辑用 `surfaceContainerLow` 分组 + full-round fields。
 - 食物库：hero 总数；自定义 / 内置分组；内置行无点击反馈，自定义行可点编辑并带独立删除按钮。
 - 设置：hero 当前外观；主题 chip 选中 FULL + check + secondaryContainer；connected group 用于互斥颜色模式/语言；AMOLED 只经共享 `AppearanceRules/ThemeResolver` 生效。
@@ -83,6 +90,12 @@
 - 颜色：页面只使用 `c.*` 角色或对其 `withAlpha` / `mix`；不定义营养平行色板。框架常量只允许透明（UiKit 的 Toggle 混色也仅对传入的角色色做通道插值）。
 - 动作：`m3Button` 视觉 40dp、外部 48dp 触达；FAB 56dp、L16 → L20 `pressMorph`；`iconButton` 48dp + contentDescription；按压 0.97 fast spatial。
 - 动效：页面/FAB/按钮全部共享 `M3ESpring`；`MotionSpec.runSprings` 同时驱动 spatial（scale）与 effects（alpha），系统关闭动画时落终态；`SpringValue` 为可中断 value+velocity 弹簧。没有 cubic-bezier / 固定主过渡时长 / DynamicAnimation。
+
+## 组合餐模板、趋势与体重/饮水（v0.9.0）
+
+- 模板：`MealTemplate.totalNutrition(foodById)`逐项`food.unit.scaled(quantity)`求和；模板合计实时反映食物营养修改。`validateTemplate`要求名称1–60、至少1项、每项份量0.01–50；`saveTemplate`单事务写入模板并重写items。录入两种模式：`asOne=true`生成一条`foodId=null`、名称=模板名、serving=「1份（组合餐）」、unit=模板合计的快照；`asOne=false`按当前food逐项生成`IntakeEntry`（保留foodId/foodKey/serving/quantity/unit快照），随后可在Editor单条调整。两者均不写回模板。
+- 趋势：`TrendMath.build(entries,today,days)`生成从`today-days+1`到today的连续日点（无记录日=0且`logged=false`）；hero的日均只除以有记录天数，并在副标题明确`x of y days logged`；钠均值同样按有记录日均值。宏量占比用能量4/4/9 kcal/g归一；`MacroShareBarView`仅用现有`c.primary/c.tertiary/c.secondary`角色，不新增营养平行色板。`CalorieBarChartView`用`c.primary`画圆角柱、目标虚线用`withAlpha(c.onSurface,.55)`、`fmtKcal`尺度；无数据日仍保留完整轴与虚线。`WeightLineChartView`仅绘制有体重记录的日，单点也能绘制圆点。全部为原生`Canvas`，无图表库。
+- 体重/饮水：`validateBodyLog(epochDay,weight,water)`可选字段；非空体重20–300kg、饮水1–10000ml、最多两位小数；两项都空=删除该日记录（UI提示已清除）。`bodyLogs(from,to)`按日升序；模板与body_logs都进入JSON备份，旧v1备份缺省为空。
 
 ## 离线 OCR、钠、拍摄与条码（v0.6.0）
 

@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.9.0 · 2026-12-26
+
+### 组合餐 / 食谱模板
+
+- SQLite schema **3→4**：新增 `meal_templates`、`meal_template_items`、`body_logs`；旧数据无损升级。
+- Foods 页新增「Meal templates / 组合餐」入口；模板列表 hero 显示模板数，卡片实时汇总模板热量/蛋白/碳水/脂肪/钠，并列出各原料最终克数/毫升与倍率（如 `Rolled oats 40 g · ×1`、`Milk 250 ml · ×1`）。
+- 模板编辑：名称（1–60）、添加原料（可搜索食物）、调整原料份量（按目标 g/ml 反算倍率；无 g/ml 基准的食物直接改份数）、移除原料、删除模板。同名/空原料/非法份量都有就地提示。
+- 录入两模式（确认弹窗可选餐次，默认按当前时间、记录到 Home 当前所选日期）：
+  - **Log as one / 整份记一条**：生成一条 `foodId=null` 的摄入快照，名称=模板名、serving=「1份（组合餐）」、营养=模板合计；以后编辑模板不回写历史。
+  - **Log ingredients / 展开为原料**：每种原料按当前食物快照各生成一条摄入（保留foodId/份量/倍率），之后可逐条编辑。实测同一模板两模式各写入一次，Home 由134→441→748kcal；展开行显示 Rolled oats 40 g / Milk 250 ml。
+- 模板计算用当前食物营养（编辑食物后模板合计随之更新），已记录摄入始终是快照；模板与原料进入 JSON 备份。
+
+### Canvas 趋势页 + 体重/饮水
+
+- 底部导航由4增为5：Home / Plan / **Trends** / Foods / Settings；新增 `ic_trends/ic_trends_fill` 等图标。`TrendsPage.kt` 为唯一 `primaryContainer` hero，保持手写View+共享token，无图表库/AndroidX/Compose。
+- **7天 / 30天**切换；`TrendMath`生成连续日序列（无记录日=0），hero 日均只按有记录天计算并显示`x of y days logged`。
+- 原生 Canvas `CalorieBarChartView`：每日圆角柱 + 计划目标虚线（`withAlpha(onSurface)`，非新色板）、日期轴、最大刻度/目标文字、无障碍描述；空数据保有完整轴。
+- 原生 Canvas `MacroShareBarView`：按蛋白/碳水4kcal/g、脂肪9kcal/g计算能量占比，显示堆叠条与各自克数/百分比（只用现有 primary/tertiary/secondary 角色）。
+- 钠均值卡：有记录日均值、计划/参考上限进度条与对照；没有钠记录时明确空状态。
+- **体重/饮水**（`body_logs`）：每天可只记体重、只记饮水或两者；体重20–300kg、饮水1–10000ml、最多两位小数，两项都空=清除；今日已有值回填。`WeightLineChartView` 原生Canvas折线展示周期内有体重的日期与变化；另有最近体重、周期变化、日均饮水。
+- 实测：保存70.5kg/1500ml后显示`Latest weight 70.5 kg`、`Average water 1500 ml per logged day`与折线点；JSON备份导出含`"templates"`、`"body_logs"`、`"weight_kg":70.5`、`"water_ml":1500`（5663 bytes），导入确认显示`25 foods, 4 intake entries, 1 barcodes, 1 common units, 1 meal templates, 1 body-log days`，恢复后Home 748kcal、体重/饮水、模板与编辑入口均在，无崩溃。
+
+### OCR kJ↔kcal / 基准 / NRV 辅助
+
+- `OcrDraft` 向后兼容地新增：原始 `energyKj` / `energyKcal`、`servingAmount` / `servingUnit`、各字段唯一清晰 `*NrvPercent`；解析器仍不自动用NRV猜值。
+- 新纯 Kotlin `OcrConversions.kt`（JVM测试）：`1 kcal = 4.184 kJ`，两位HALF_UP；每100g/mL ↔ 每份按每份份量缩放；GB28050 NRV参考（能量8400kJ、蛋白60g、脂肪60g、碳水300g、钠2000mg）只回算**空白**字段；回算字段置信度降到Review阈值以下并加 `NRV_BACKFILLED`，永不伪装成高置信OCR。
+- ScanPage「Quick conversions / 换算助手」：
+  - kcal/kJ 分段切换，显示「标签原文」；显示kJ时保存仍换算回kcal（实测1800kJ→430.21kcal；切到每份30g后540kJ→保存进入Editor为129.1kcal、每份30g、蛋白3.75g/碳水16.8g/脂肪2.46g/钠60mg）。
+  - 基准「每100克/每100毫升/每份」+「每份份量」可编辑；实测每100g→每份缩放0.3倍、Serving description由`100 g`变`30 g`、显示换算说明；每份模式下改份量保持per100值；无效值/≤0阻止切换并提示。
+  - 「Fill from NRV%」按钮仅在识别到NRV%时出现；实测纯NRV标签：能量21%→421.61kcal、蛋白21%→12.6g、脂肪14%→8.4g、碳水19%→57g、钠10%→200mg，全部标Review并显示`NRV back-calculation — needs review`。
+- `tools/test_ocr_parser.ps1` 386→**558 passed**（+172换算/NRV断言），原解析基线保持通过。
+
+### 验证 / 产物
+
+- 最终 `KiokuIntake-0.9.0.apk`：**51,525,259 bytes**，SHA-256 `DD4ACA6CCA7C337B813774E609F00B8152AC5F88D2AC90BFDBCDE2FF6A8F0130`；versionCode **11**；v2/v3通过；权限仍只有package行（零权限、无INTERNET）。
+- 检查：shared29；domain **107 passed**；OCR **558 passed**；i18n **428/428**；M3E **35 Kotlin files** / 50 Rounded / 每页唯一hero；icons **47**；资产与diff检查通过。
+- Android17模拟器实测模板创建/两模式录入、趋势图表、体重饮水保存、SAF JSON v1向后兼容导出/导入恢复；OCR kcal/kJ、基准、NRV三项与保存换算实测；截图`shots/v090_*.png`（含`v090_conversion_nrv.png`等测试标签）。
+- **已部署实体 PLZ110**：`versionCode10/0.8.0→11/0.9.0`，`install -r`保留数据；12月25日原134kcal、3.9/21.4/2.8及用户计划的Daily limit 2,000mg仍显示，无崩溃。
+
+### 仍未纳入
+
+见 [docs/ROADMAP.md](docs/ROADMAP.md)：Kioku Ledger 双向 Intent、桌面 Widget / Quick Settings 磁贴、本地可选餐次提醒、按星期计划与默认隐藏的纤维/糖/饱和脂肪字段。
+
 ## v0.8.0 · 2026-12-26
 
 ### 条码闭环（入库 + 纯 ZXing）

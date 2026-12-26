@@ -746,6 +746,11 @@ fun main() {
         unit = Nutrition(100.0, 10.0, 20.0, 5.0, 10.0),
         day = backupDay, createdAt = 1234L
     ).copy(foodId = 2L, foodName = "燕麦, \"招牌\"", serving = "1碗（150 g）")
+    val backupTemplate = MealTemplate(
+        id = 1L, name = "早餐组合",
+        items = listOf(MealTemplateItem(id = 1L, templateId = 1L, foodId = 1L, quantity = 0.5, sortOrder = 1)),
+        createdAt = 123L, updatedAt = 456L
+    )
     val backupPayload = BackupPayload(
         exportedAt = "2026-12-25T12:00:00+08:00",
         appVersion = "0.8.0",
@@ -753,7 +758,9 @@ fun main() {
         foods = backupFoods,
         barcodes = listOf(backupBarcode),
         units = listOf(backupUnit),
-        entries = listOf(backupEntry)
+        entries = listOf(backupEntry),
+        templates = listOf(backupTemplate),
+        bodyLogs = listOf(BodyLog(epochDay = backupDay, weightKg = 70.5, waterMl = 1500.0))
     )
     val backupJson = BackupCodec.encodeJson(backupPayload)
     val decodedBackup = BackupCodec.decodeJson(backupJson)
@@ -765,7 +772,9 @@ fun main() {
     check(
         "backup JSON carries archived flag, optional sodium limit, barcode and common unit",
         backupJson.contains("\"archived\":true") && backupJson.contains("\"sodium_limit_mg\":1500.5") &&
-            backupJson.contains("\"code\":\"6973431860182\"") && backupJson.contains("\"label\":\"1块\"")
+            backupJson.contains("\"code\":\"6973431860182\"") && backupJson.contains("\"label\":\"1块\"") &&
+            backupJson.contains("\"templates\":[") && backupJson.contains("\"body_logs\":[") &&
+            backupJson.contains("\"weight_kg\":70.5")
     )
     check(
         "backup JSON rejects wrong schema, invalid JSON, dangling barcode and bad meal",
@@ -784,6 +793,70 @@ fun main() {
     check(
         "CSV export for empty history still has the header",
         BackupCodec.encodeCsv(emptyList()).trimEnd().endsWith(",entries")
+    )
+
+    // ---- Meal templates, body logs and native trend math ----
+    val templateResult = IntakeRules.validateTemplate(
+        " 早餐组合 ", listOf(MealTemplateItem(foodId = 1L, quantity = 0.5))
+    )
+    check(
+        "validateTemplate trims name and requires valid ingredients",
+        templateResult.valueOrNull?.name == "早餐组合" &&
+            IntakeRules.validateTemplate("", listOf(MealTemplateItem(foodId = 1L))).errorOrNull == IntakeError.TEMPLATE_NAME_BLANK &&
+            IntakeRules.validateTemplate("a".repeat(61), listOf(MealTemplateItem(foodId = 1L))).errorOrNull == IntakeError.TEMPLATE_NAME_TOO_LONG &&
+            IntakeRules.validateTemplate("x", emptyList()).errorOrNull == IntakeError.TEMPLATE_ITEMS_EMPTY &&
+            IntakeRules.validateTemplate("x", listOf(MealTemplateItem(foodId = 1L, quantity = 0.001))).errorOrNull == IntakeError.TEMPLATE_ITEM_INVALID
+    )
+    val templateTotal = backupTemplate.totalNutrition { id ->
+        backupFoods.firstOrNull { it.id == id }
+    }
+    check(
+        "template total sums current food nutrition × ingredient quantity",
+        close(templateTotal, backupFoods[0].unit.scaled(0.5))
+    )
+    check(
+        "validateBodyLog accepts optional weight/water, both blank clears, and enforces bounds",
+        IntakeRules.validateBodyLog(backupDay, "70.5", "1500").valueOrNull ==
+            BodyLog(backupDay, 70.5, 1500.0) &&
+            IntakeRules.validateBodyLog(backupDay, "", "").valueOrNull == BodyLog(backupDay, null, null) &&
+            IntakeRules.validateBodyLog(backupDay, "abc", "").errorOrNull == IntakeError.BODY_WEIGHT_FORMAT &&
+            IntakeRules.validateBodyLog(backupDay, "19.9", "").errorOrNull == IntakeError.BODY_WEIGHT_OUT_OF_RANGE &&
+            IntakeRules.validateBodyLog(backupDay, "", "0").errorOrNull == IntakeError.BODY_WATER_OUT_OF_RANGE &&
+            IntakeRules.validateBodyLog(backupDay, "", "1500.5").valueOrNull?.waterMl == 1500.5
+    )
+    val dayToday = LocalDate.of(2026, 12, 26).toEpochDay()
+    val trendDay = dayToday - 2
+    val trendEntries = listOf(
+        entry(Meal.BREAKFAST, day = trendDay, unit = Nutrition(100.0, 10.0, 20.0, 5.0, 12.0)),
+        entry(Meal.DINNER, day = dayToday, quantity = 2.0, unit = Nutrition(100.0, 10.0, 20.0, 5.0, 12.0))
+    )
+    val trend = TrendMath.build(trendEntries, dayToday, 7)
+    check(
+        "TrendMath fills 7 daily points and averages only logged days",
+        trend.points.size == 7 && trend.loggedDays == 2 &&
+            close(trend.points[4].kcal, 100.0) && close(trend.points[6].kcal, 200.0) &&
+            trend.points[0].logged == false && close(trend.averageKcal, 150.0) &&
+            close(trend.sodiumAverageMg ?: -1.0, 18.0)
+    )
+    val shares = trend.macroShares
+    check(
+        "TrendMath macro shares are energy-based and sum to 100",
+        shares.proteinPct > 0.0 && shares.carbsPct > shares.proteinPct &&
+            shares.fatPct > shares.proteinPct &&
+            abs(shares.proteinPct + shares.carbsPct + shares.fatPct - 100.0) < 1e-6
+    )
+    val bodySeries = TrendMath.weightSeries(
+        listOf(
+            BodyLog(dayToday - 2, weightKg = 70.5, waterMl = 1000.0),
+            BodyLog(dayToday - 1, waterMl = 1500.0),
+            BodyLog(dayToday, weightKg = 70.1, waterMl = 2000.0)
+        )
+    )
+    check(
+        "TrendMath weight series ignores missing weights and reports change/water average",
+        bodySeries.size == 2 && close(bodySeries.last().second, 70.1) &&
+            close(TrendMath.weightChange(bodySeries) ?: 0.0, -0.4) &&
+            close(TrendMath.waterAverage(listOf(BodyLog(1, waterMl = 1000.0), BodyLog(2, waterMl = 1500.0))) ?: 0.0, 1250.0)
     )
 
     println()

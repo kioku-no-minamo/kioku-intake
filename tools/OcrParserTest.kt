@@ -943,6 +943,407 @@ fun main() {
     check("stacked minerals: confident sodium is not Review", mineralDraft.sodiumConfidence >= OcrParser.CONFIDENCE_REVIEW)
     expect("stacked minerals: fiber still not sodium", mineralDraft.carbs, "")
 
+    // ---- v0.9.0: conversion helpers — parsed energy form, serving amount and NRV% ----
+    expect("convert: zh kJ label keeps printed kJ", zh.energyKj, "1800")
+    expect("convert: zh kJ label has no printed kcal", zh.energyKcal, "")
+    expect("convert: zh direct kcal label keeps printed kcal", zhDirect.energyKcal, "520")
+    expect("convert: zh direct kcal label has no printed kJ", zhDirect.energyKj, "")
+    expect("convert: zh direct serving amount", zhDirect.servingAmount, "30")
+    check("convert: zh direct serving unit is g", zhDirect.servingUnit == OcrServingUnit.GRAM)
+    expect("convert: split serving amount", zhSplit.servingAmount, "30")
+    expect("convert: FDA parenthesised serving grams", fda.servingAmount, "55")
+    check("convert: FDA serving unit is g", fda.servingUnit == OcrServingUnit.GRAM)
+    expect("convert: split English serving ml", splitServing.servingAmount, "240")
+    check("convert: split English serving unit is ml", splitServing.servingUnit == OcrServingUnit.MILLILITER)
+    expect("convert: long serving parses amount before truncation", longServing.servingAmount, "480")
+    check("convert: long serving unit is ml", longServing.servingUnit == OcrServingUnit.MILLILITER)
+    expect("convert: per-100 label with separate serving phrase", bothBases.servingAmount, "30")
+    expect("convert: per-100 g has no serving amount by itself", zh.servingAmount, "")
+    check("convert: per-100 g exposes the basis unit", zh.servingUnit == OcrServingUnit.GRAM)
+    expect("convert: per-100 ml has no serving amount by itself", mlLabel.servingAmount, "")
+    check("convert: per-100 ml exposes the basis unit", mlLabel.servingUnit == OcrServingUnit.MILLILITER)
+    expect("convert: weak serving phrase still yields amount", weakServing.servingAmount, "30")
+    expect("convert: no-size serving leaves amount blank", noSizeServing.servingAmount, "")
+    check("convert: no-size serving leaves unit unknown", noSizeServing.servingUnit == OcrServingUnit.UNKNOWN)
+    expect("convert: weak serving unit is g", weakServing.servingUnit.name, "GRAM")
+
+    val mlWithServing = OcrParser.parse(
+        "鲜榨橙汁饮料\n营养成分表\n项目 每100毫升 NRV%\n每份 250毫升\n能量 180千焦 2%\n" +
+            "蛋白质 0克\n脂肪 0克\n碳水化合物 10.5克"
+    )
+    check("convert: per-100 mL basis with serving phrase", mlWithServing.basis == OcrBasis.PER_100_ML)
+    expect("convert: per-100 mL serving amount", mlWithServing.servingAmount, "250")
+    check("convert: per-100 mL serving unit", mlWithServing.servingUnit == OcrServingUnit.MILLILITER)
+    expect("convert: per-100 mL serving description stays 100 ml", mlWithServing.serving, "100 ml")
+
+    val perServingMl = OcrParser.parse("橙汁饮料\n每份 250毫升\n能量 180千焦\n蛋白质 2克")
+    check("convert: per-serving mL basis", perServingMl.basis == OcrBasis.PER_SERVING)
+    expect("convert: per-serving mL amount", perServingMl.servingAmount, "250")
+    check("convert: per-serving mL unit", perServingMl.servingUnit == OcrServingUnit.MILLILITER)
+
+    val splitOneServing = OcrParser.parse("燕麦饼干\n一份\n30克\n能量 100千卡")
+    expect("convert: 一份 split serving amount", splitOneServing.servingAmount, "30")
+    check("convert: 一份 split serving unit", splitOneServing.servingUnit == OcrServingUnit.GRAM)
+
+    val servingNextLine = OcrParser.parse(
+        "Oatmeal\nNutrition Facts\nServing size 1 cup\n(240 ml)\nCalories 230"
+    )
+    expect("convert: serving ml on the following line", servingNextLine.servingAmount, "240")
+    check("convert: following-line serving unit is ml", servingNextLine.servingUnit == OcrServingUnit.MILLILITER)
+
+    val bothUnits = OcrParser.parse(
+        "测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 1800千焦 430千卡 21%\n蛋白质 12.5克 21%"
+    )
+    expect("convert: both energy units keep kcal as canonical", bothUnits.kcal, "430")
+    expect("convert: both energy units keep printed kJ", bothUnits.energyKj, "1800")
+    expect("convert: both energy units keep printed kcal", bothUnits.energyKcal, "430")
+    expectInt("convert: both energy units keep confidence", bothUnits.kcalConfidence, 100)
+    expect("convert: both energy units keep energy NRV", bothUnits.energyNrvPercent, "21")
+    expect("convert: header-unit kJ prints kJ", headerUnits.energyKj, "1800")
+    expect("convert: header-unit kJ has no printed kcal", headerUnits.energyKcal, "")
+    expect("convert: header-unit kcal prints kcal", chineseEnergy("能量（kcal）123 6%").energyKcal, "123")
+    expect("convert: bare Calories is printed kcal", englishEnergy("Calories 230").energyKcal, "230")
+    expect("convert: kJ-only line prints kJ", chineseEnergy("能量 418.4千焦").energyKj, "418.4")
+    expect("convert: kJ+kcal line keeps printed kcal", chineseEnergy("能量 2000千焦（480千卡）").energyKcal, "480")
+    val fullWidthEnergy = OcrParser.parse(
+        "测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 １８００千焦 ２１％\n蛋白质 １２．５克 ２１％"
+    )
+    expect("convert: full-width kJ prints normalized kJ", fullWidthEnergy.energyKj, "1800")
+    expect("convert: full-width NRV normalizes", fullWidthEnergy.energyNrvPercent, "21")
+
+    expect("convert: zh energy NRV", zh.energyNrvPercent, "21")
+    expect("convert: zh protein NRV", zh.proteinNrvPercent, "21")
+    expect("convert: zh fat NRV", zh.fatNrvPercent, "14")
+    expect("convert: zh carbs NRV", zh.carbsNrvPercent, "19")
+    expect("convert: zh sodium NRV", zh.sodiumNrvPercent, "10")
+    check(
+        "convert: FDA % Daily Value is not GB NRV",
+        fda.energyNrvPercent.isEmpty() && fda.proteinNrvPercent.isEmpty() &&
+            fda.fatNrvPercent.isEmpty() && fda.carbsNrvPercent.isEmpty() &&
+            fda.sodiumNrvPercent.isEmpty()
+    )
+    val headerNoNrv = OcrParser.parse("燕麦饼干\n营养成分表\n项目 每100克\n蛋白质 21%\n钠 10%")
+    check(
+        "convert: no NRV header -> no NRV captured",
+        headerNoNrv.proteinNrvPercent.isEmpty() && headerNoNrv.sodiumNrvPercent.isEmpty()
+    )
+    check(
+        "convert: no NRV header -> no backfill",
+        OcrConversions.fillMissingFromNrv(headerNoNrv).filled.isEmpty()
+    )
+    val nrvOnlyLabel = OcrParser.parse(
+        "燕麦饼干\n营养成分表\n项目 每100克 NRV%\n能量 21%\n蛋白质 21%\n脂肪 14%\n碳水化合物 19%\n钠 10%"
+    )
+    check(
+        "NRV: percent-only rows leave all amounts blank",
+        nrvOnlyLabel.kcal.isEmpty() && nrvOnlyLabel.protein.isEmpty() && nrvOnlyLabel.carbs.isEmpty() &&
+            nrvOnlyLabel.fat.isEmpty() && nrvOnlyLabel.sodiumMg.isEmpty()
+    )
+    check("NRV: parsing alone never marks the draft backfilled", OcrNotice.NRV_BACKFILLED !in nrvOnlyLabel.notices)
+    expect("NRV: printed energy NRV kept for a missing amount", nrvOnlyLabel.energyNrvPercent, "21")
+    val ambiguousNrv = OcrParser.parse(
+        "测试饼干\n营养成分表\n项目 每100克 NRV%\n蛋白质 20% 30%\n脂肪 5g 8%\n钠 10%"
+    )
+    check("convert: two percentages on a row are ambiguous", ambiguousNrv.proteinNrvPercent.isEmpty())
+    check(
+        "convert: ambiguous row is not backfilled",
+        OcrConversions.fillMissingFromNrv(ambiguousNrv).filled == setOf(OcrNutrient.SODIUM)
+    )
+    val sodiumOnlyNrv = OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n钠 10%")
+    check(
+        "convert: sodium NRV stays on sodium",
+        sodiumOnlyNrv.sodiumNrvPercent == "10" && sodiumOnlyNrv.energyNrvPercent.isEmpty() &&
+            sodiumOnlyNrv.proteinNrvPercent.isEmpty() && sodiumOnlyNrv.fatNrvPercent.isEmpty() &&
+            sodiumOnlyNrv.carbsNrvPercent.isEmpty()
+    )
+    val sodiumOnlyFill = OcrConversions.fillMissingFromNrv(sodiumOnlyNrv)
+    check("convert: sodium-only NRV fills sodium only", sodiumOnlyFill.filled == setOf(OcrNutrient.SODIUM))
+    expect("convert: sodium 10% -> 200 mg", sodiumOnlyFill.draft.sodiumMg, "200")
+    check(
+        "convert: sodium NRV does not touch other fields",
+        sodiumOnlyFill.draft.protein.isEmpty() && sodiumOnlyFill.draft.proteinConfidence == 0 &&
+            sodiumOnlyFill.draft.fat.isEmpty() && sodiumOnlyFill.draft.carbs.isEmpty() &&
+            sodiumOnlyFill.draft.kcal.isEmpty()
+    )
+    val subRowNrv = OcrParser.parse(
+        "测试饼干\n营养成分表\n项目 每100克 NRV%\n饱和脂肪 5%\n膳食纤维 20%\n钠 10%"
+    )
+    check("convert: saturated fat NRV is not total fat", subRowNrv.fatNrvPercent.isEmpty() && subRowNrv.fat.isEmpty())
+    check("convert: fiber NRV is not total carbs", subRowNrv.carbsNrvPercent.isEmpty() && subRowNrv.carbs.isEmpty())
+    check(
+        "convert: sub-row NRVs never fill fat/carbs",
+        OcrConversions.fillMissingFromNrv(subRowNrv).filled == setOf(OcrNutrient.SODIUM)
+    )
+
+    // ---- v0.9.0: kJ <-> kcal and per-100 <-> per-serving pure math ----
+    expect("convert: 1800 kJ -> 430.21 kcal", OcrConversions.kjToKcal("1800"), "430.21")
+    expect("convert: 430.21 kcal -> 1800 kJ", OcrConversions.kcalToKj("430.21"), "1800")
+    expect("convert: 1000 kJ -> 239.01 kcal", OcrConversions.kjToKcal("1000"), "239.01")
+    expect("convert: 100 kcal -> 418.4 kJ", OcrConversions.kcalToKj("100"), "418.4")
+    expect("convert: 4.184 kJ -> 1 kcal", OcrConversions.kjToKcal("4.184"), "1")
+    expect("convert: 1 kcal -> 4.18 kJ (HALF_UP)", OcrConversions.kcalToKj("1"), "4.18")
+    expect(
+        "convert: kJ -> kcal -> kJ round trip keeps 430.21",
+        OcrConversions.kjToKcal(OcrConversions.kcalToKj("430.21")),
+        "430.21"
+    )
+    expect("convert: 5000 kcal -> 20920 kJ plain", OcrConversions.kcalToKj("5000"), "20920")
+    expect("convert: 20920 kJ -> 5000 kcal", OcrConversions.kjToKcal("20920"), "5000")
+    expect("convert: kJ->kcal HALF_UP at half a cent", OcrConversions.kjToKcal("0.06276"), "0.02")
+    expect("convert: kcal->kJ HALF_UP at half a cent", OcrConversions.kcalToKj("0.01"), "0.04")
+    expect("convert: zero kJ stays 0", OcrConversions.kjToKcal("0"), "0")
+    expect("convert: zero kcal stays 0", OcrConversions.kcalToKj("0"), "0")
+    expect("convert: blank kJ -> blank", OcrConversions.kjToKcal("  "), "")
+    expect("convert: negative kJ -> blank", OcrConversions.kjToKcal("-5"), "")
+    expect("convert: invalid kcal -> blank", OcrConversions.kcalToKj("abc"), "")
+    expect(
+        "convert: convertEnergy kcal->kJ",
+        OcrConversions.convertEnergy("1000", OcrEnergyUnit.KCAL, OcrEnergyUnit.KJ) ?: "",
+        "4184"
+    )
+    expect(
+        "convert: convertEnergy kJ->kcal",
+        OcrConversions.convertEnergy("4184", OcrEnergyUnit.KJ, OcrEnergyUnit.KCAL) ?: "",
+        "1000"
+    )
+    expect(
+        "convert: convertEnergy same unit",
+        OcrConversions.convertEnergy("1000", OcrEnergyUnit.KJ, OcrEnergyUnit.KJ) ?: "",
+        "1000"
+    )
+    check(
+        "convert: convertEnergy rejects invalid",
+        OcrConversions.convertEnergy("abc", OcrEnergyUnit.KCAL, OcrEnergyUnit.KJ) == null
+    )
+    check(
+        "convert: convertEnergy rejects blank",
+        OcrConversions.convertEnergy("", OcrEnergyUnit.KCAL, OcrEnergyUnit.KJ) == null
+    )
+
+    val per100Vals = OcrFormValues(energy = "430.21", protein = "12.5", carbs = "56", fat = "8.2", sodiumMg = "200")
+    val per30 = OcrConversions.convertBasis(per100Vals, OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "30")
+    check("convert: per-100 -> per-serving returns values", per30 != null)
+    if (per30 != null) {
+        expect("convert: 30 g energy", per30.energy, "129.06")
+        expect("convert: 30 g protein", per30.protein, "3.75")
+        expect("convert: 30 g carbs", per30.carbs, "16.8")
+        expect("convert: 30 g fat", per30.fat, "2.46")
+        expect("convert: 30 g sodium", per30.sodiumMg, "60")
+    }
+    val roundTrip = OcrConversions.convertBasis(
+        OcrFormValues("100", "10", "20", "5", "50"), OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "30"
+    )
+    val roundTripBack = roundTrip?.let {
+        OcrConversions.convertBasis(it, OcrBasis.PER_SERVING, OcrBasis.PER_100_G, "30")
+    }
+    check(
+        "convert: 100 -> 30 -> 100 round trip",
+        roundTripBack == OcrFormValues("100", "10", "20", "5", "50"),
+        roundTripBack.toString()
+    )
+    val halfUpServ = OcrConversions.convertBasis(
+        OcrFormValues("100", "12.5", "20", "5", "50"), OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "45"
+    )
+    expect("convert: 45 g energy", halfUpServ?.energy ?: "", "45")
+    expect("convert: 45 g protein HALF_UP", halfUpServ?.protein ?: "", "5.63")
+    expect("convert: 45 g carbs", halfUpServ?.carbs ?: "", "9")
+    expect("convert: 45 g fat", halfUpServ?.fat ?: "", "2.25")
+    expect("convert: 45 g sodium", halfUpServ?.sodiumMg ?: "", "22.5")
+    val servingTo100 = OcrConversions.convertBasis(
+        OcrFormValues("30", "3", "6", "1.5", "15"), OcrBasis.PER_SERVING, OcrBasis.PER_100_G, "30"
+    )
+    expect("convert: per-serving -> per-100 energy", servingTo100?.energy ?: "", "100")
+    expect("convert: per-serving -> per-100 protein", servingTo100?.protein ?: "", "10")
+    expect("convert: per-serving -> per-100 sodium", servingTo100?.sodiumMg ?: "", "50")
+    val mlVals = OcrConversions.convertBasis(
+        OcrFormValues("180", "2", "10.5", "0", ""), OcrBasis.PER_100_ML, OcrBasis.PER_SERVING, "250"
+    )
+    check("convert: per-100 mL -> 250 mL serving", mlVals != null)
+    expect("convert: 250 mL energy", mlVals?.energy ?: "", "450")
+    expect("convert: 250 mL protein", mlVals?.protein ?: "", "5")
+    expect("convert: 250 mL carbs", mlVals?.carbs ?: "", "26.25")
+    expect("convert: blank sodium stays blank after scaling", mlVals?.sodiumMg ?: "x", "")
+    val mlBack = mlVals?.let {
+        OcrConversions.convertBasis(it, OcrBasis.PER_SERVING, OcrBasis.PER_100_ML, "250")
+    }
+    expect("convert: 250 mL back to per 100 mL energy", mlBack?.energy ?: "", "180")
+    expect("convert: 250 mL back to per 100 mL carbs", mlBack?.carbs ?: "", "10.5")
+    check(
+        "convert: zero serving amount blocks conversion",
+        OcrConversions.convertBasis(per100Vals, OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "0") == null
+    )
+    check(
+        "convert: blank serving amount blocks conversion",
+        OcrConversions.convertBasis(per100Vals, OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "") == null
+    )
+    check(
+        "convert: non-numeric serving amount blocks conversion",
+        OcrConversions.convertBasis(per100Vals, OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "abc") == null
+    )
+    check("convert: negative serving amount invalid", !OcrConversions.validServingAmount("-5"))
+    check("convert: zero serving amount invalid", !OcrConversions.validServingAmount("0"))
+    check("convert: positive serving amount valid", OcrConversions.validServingAmount("30.5"))
+    check(
+        "convert: unknown basis cannot convert",
+        OcrConversions.convertBasis(per100Vals, OcrBasis.UNKNOWN, OcrBasis.PER_SERVING, "30") == null
+    )
+    check(
+        "convert: per100 g -> per100 mL is not a serving conversion",
+        OcrConversions.convertBasis(per100Vals, OcrBasis.PER_100_G, OcrBasis.PER_100_ML, "30") == null
+    )
+    check(
+        "convert: invalid nutrient value blocks conversion",
+        OcrConversions.convertBasis(
+            OcrFormValues("100", "abc", "1", "1", "1"), OcrBasis.PER_100_G, OcrBasis.PER_SERVING, "30"
+        ) == null
+    )
+    check("convert: value scaling HALF_UP", OcrConversions.scale("12.5", "45", "100") == "5.63")
+    check("convert: value scaling 1/3", OcrConversions.scale("1", "1", "3") == "0.33")
+    check("convert: value scaling 2/3", OcrConversions.scale("2", "1", "3") == "0.67")
+    check("convert: zero stays zero when scaled", OcrConversions.scale("0", "30", "100") == "0")
+    check("convert: serving description g", OcrConversions.servingDescription("30", OcrServingUnit.GRAM) == "30 g")
+    check("convert: serving description ml", OcrConversions.servingDescription("240", OcrServingUnit.MILLILITER) == "240 ml")
+    check("convert: serving description normalizes decimals", OcrConversions.servingDescription("30.0", OcrServingUnit.GRAM) == "30 g")
+    check("convert: serving description unknown unit blank", OcrConversions.servingDescription("30", OcrServingUnit.UNKNOWN) == "")
+    check("convert: serving description zero blank", OcrConversions.servingDescription("0", OcrServingUnit.GRAM) == "")
+
+    // ---- v0.9.0: GB 28050 NRV backfill is explicit, blank-only and always Review ----
+    val nrvFilled = OcrConversions.fillMissingFromNrv(nrvOnlyLabel)
+    check(
+        "NRV: fills exactly the five blank fields with NRV%",
+        nrvFilled.filled == setOf(
+            OcrNutrient.ENERGY, OcrNutrient.PROTEIN, OcrNutrient.CARBS,
+            OcrNutrient.FAT, OcrNutrient.SODIUM
+        ),
+        nrvFilled.filled.toString()
+    )
+    check("NRV: changed is true when fields were filled", nrvFilled.changed)
+    expect("NRV: 21% energy -> 421.61 kcal", nrvFilled.draft.kcal, "421.61")
+    expect("NRV: recovered energy keeps computed kJ", nrvFilled.draft.energyKj, "1764")
+    expect("NRV: 21% protein -> 12.6 g", nrvFilled.draft.protein, "12.6")
+    expect("NRV: 19% carbs -> 57 g", nrvFilled.draft.carbs, "57")
+    expect("NRV: 14% fat -> 8.4 g", nrvFilled.draft.fat, "8.4")
+    expect("NRV: 10% sodium -> 200 mg", nrvFilled.draft.sodiumMg, "200")
+    check(
+        "NRV: every recovered field is flagged Review",
+        nrvFilled.draft.kcalConfidence == OcrConversions.REVIEW_CONFIDENCE &&
+            nrvFilled.draft.proteinConfidence == OcrConversions.REVIEW_CONFIDENCE &&
+            nrvFilled.draft.carbsConfidence == OcrConversions.REVIEW_CONFIDENCE &&
+            nrvFilled.draft.fatConfidence == OcrConversions.REVIEW_CONFIDENCE &&
+            nrvFilled.draft.sodiumConfidence == OcrConversions.REVIEW_CONFIDENCE
+    )
+    check("NRV: review confidence is below the review threshold", OcrConversions.REVIEW_CONFIDENCE < OcrParser.CONFIDENCE_REVIEW)
+    check("NRV: backfill adds the visible notice marker", OcrNotice.NRV_BACKFILLED in nrvFilled.draft.notices)
+    expectInt("NRV: backfilled fields still count as needing review", nrvFilled.draft.needsReviewCount(), 5)
+    expectInt("NRV: backfilled fields are all present", nrvFilled.draft.presentCount(), 7)
+    check("NRV: existing confident draft is untouched", OcrConversions.fillMissingFromNrv(zh).draft == zh)
+    check("NRV: confident draft gets no notice", OcrNotice.NRV_BACKFILLED !in OcrConversions.fillMissingFromNrv(zh).draft.notices)
+    check("NRV: confident draft reports no change", !OcrConversions.fillMissingFromNrv(zh).changed)
+
+    val nrvLow = OcrParser.parse(
+        listOf(
+            OcrTextLine("燕麦饼干"),
+            OcrTextLine("营养成分表"),
+            OcrTextLine("项目 每100克 NRV%"),
+            OcrTextLine("能量 1800千焦 21%"),
+            OcrTextLine("蛋白质 12.5克 21%", 40),
+            OcrTextLine("脂肪 14%"),
+            OcrTextLine("钠 10%", 40)
+        )
+    )
+    val nrvLowFill = OcrConversions.fillMissingFromNrv(nrvLow)
+    check(
+        "NRV: low-confidence existing protein is not overwritten",
+        OcrNutrient.PROTEIN !in nrvLowFill.filled && nrvLowFill.draft.protein == "12.5" &&
+            nrvLowFill.draft.proteinConfidence == 40
+    )
+    check(
+        "NRV: only blank fat and sodium are filled in the low-confidence draft",
+        nrvLowFill.filled == setOf(OcrNutrient.FAT, OcrNutrient.SODIUM),
+        nrvLowFill.filled.toString()
+    )
+    expect("NRV: low-confidence draft fat filled", nrvLowFill.draft.fat, "8.4")
+    expect("NRV: low-confidence draft sodium filled", nrvLowFill.draft.sodiumMg, "200")
+    check(
+        "NRV: low-confidence draft keeps confident energy",
+        nrvLowFill.draft.kcal == "430.21" && nrvLowFill.draft.kcalConfidence == 100 &&
+            OcrNutrient.ENERGY !in nrvLowFill.filled
+    )
+    check(
+        "NRV: blank carbs without an NRV% stays blank",
+        nrvLowFill.draft.carbs.isEmpty() && nrvLowFill.draft.carbsConfidence == 0 &&
+            OcrNutrient.CARBS !in nrvLowFill.filled
+    )
+    expectInt("NRV: low-confidence draft still needs review for the same fields", nrvLowFill.draft.needsReviewCount(), 4)
+
+    val nrvKj = OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 840千焦 21%")
+    expect("NRV: energy NRV captured next to printed kJ", nrvKj.energyNrvPercent, "21")
+    val preferKj = OcrConversions.fillMissingFromNrv(nrvKj.copy(kcal = ""))
+    expect("NRV: printed kJ wins over NRV-derived energy", preferKj.draft.kcal, "200.76")
+    expect("NRV: printed kJ stays the printed value", preferKj.draft.energyKj, "840")
+    check(
+        "NRV: printed-kJ energy fill is Review",
+        OcrNutrient.ENERGY in preferKj.filled && preferKj.draft.kcalConfidence == OcrConversions.REVIEW_CONFIDENCE
+    )
+
+    val nrvKcal = OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 840千卡 21%")
+    expect("NRV: kcal-only label captures no printed kJ", nrvKcal.energyKj, "")
+    expect("NRV: kcal-only label keeps printed kcal", nrvKcal.energyKcal, "840")
+    val kcalFallback = OcrConversions.fillMissingFromNrv(nrvKcal.copy(kcal = ""))
+    expect("NRV: kcal-only printed energy fills kcal", kcalFallback.draft.kcal, "840")
+    expect("NRV: kcal-only printed energy converts to kJ", kcalFallback.draft.energyKj, "3514.56")
+    check("NRV: kcal-only energy fill is Review", OcrNutrient.ENERGY in kcalFallback.filled)
+
+    val nrvEnergy17 = OcrConversions.fillMissingFromNrv(
+        OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 17%")
+    )
+    expect("NRV: 17% energy -> 1428 kJ", nrvEnergy17.draft.energyKj, "1428")
+    expect("NRV: 17% energy -> 341.3 kcal", nrvEnergy17.draft.kcal, "341.3")
+
+    val nrvEnergyMax = OcrConversions.fillMissingFromNrv(
+        OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 100%")
+    )
+    expect("NRV: 100% energy -> 2007.65 kcal", nrvEnergyMax.draft.kcal, "2007.65")
+    check("NRV: 100% energy fills", OcrNutrient.ENERGY in nrvEnergyMax.filled)
+    val nrvEnergyOver = OcrConversions.fillMissingFromNrv(
+        OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n能量 1000%")
+    )
+    check(
+        "NRV: energy above the 5000 kcal bound is not filled",
+        nrvEnergyOver.filled.isEmpty() && nrvEnergyOver.draft.kcal.isEmpty()
+    )
+    check("NRV: over-bound fill adds no notice", OcrNotice.NRV_BACKFILLED !in nrvEnergyOver.draft.notices)
+    val nrvProteinOver = OcrParser.parse(
+        "测试饼干\n营养成分表\n项目 每100克 NRV%\n蛋白质 2000%\n钠 10%"
+    )
+    val proteinOverFill = OcrConversions.fillMissingFromNrv(nrvProteinOver)
+    check(
+        "NRV: protein above the 1000 g bound is skipped",
+        proteinOverFill.filled == setOf(OcrNutrient.SODIUM) && proteinOverFill.draft.protein.isEmpty()
+    )
+    val nrvSodiumOver = OcrParser.parse("测试饼干\n营养成分表\n项目 每100克 NRV%\n钠 3000%")
+    val sodiumOverFill = OcrConversions.fillMissingFromNrv(nrvSodiumOver)
+    check(
+        "NRV: sodium above the 50000 mg bound is skipped",
+        sodiumOverFill.filled.isEmpty() && sodiumOverFill.draft.sodiumMg.isEmpty()
+    )
+    val nrvFractional = OcrConversions.fillMissingFromNrv(
+        OcrParser.parse(
+            "测试饼干\n营养成分表\n项目 每100克 NRV%\n蛋白质 7%\n脂肪 0.5%\n碳水化合物 7%\n钠 7%"
+        )
+    )
+    expect("NRV: 7% protein -> 4.2", nrvFractional.draft.protein, "4.2")
+    expect("NRV: 0.5% fat -> 0.3", nrvFractional.draft.fat, "0.3")
+    expect("NRV: 7% carbs -> 21", nrvFractional.draft.carbs, "21")
+    expect("NRV: 7% sodium -> 140", nrvFractional.draft.sodiumMg, "140")
+    check(
+        "NRV: recovered values stay plain two-decimal text",
+        listOf(
+            nrvFractional.draft.protein, nrvFractional.draft.fat,
+            nrvFractional.draft.carbs, nrvFractional.draft.sodiumMg
+        ).all { Regex("""^[0-9]+(?:\.[0-9]{1,2})?$""").matches(it) }
+    )
+
     // ---- summary ----
     println()
     println("ocr parser: $passed passed, $failed failed")

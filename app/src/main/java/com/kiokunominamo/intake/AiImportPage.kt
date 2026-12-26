@@ -671,7 +671,7 @@ private fun MainActivity.aiRejectedCard(
 }
 
 /** Simple equal-weight chip group that updates its own selected visuals before validation. */
-private fun MainActivity.aiMealPicker(initial: Meal?, onPick: (Meal) -> Unit): LinearLayout {
+internal fun MainActivity.aiMealPicker(initial: Meal?, onPick: (Meal) -> Unit): LinearLayout {
     val seg = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL

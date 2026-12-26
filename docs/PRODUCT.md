@@ -1,6 +1,6 @@
 # kioku-intake · v0.1 产品规格
 
-> 后续版本：v0.2.0 新增离线 OCR，v0.3.0 以 RapidOCR 替换真实照片不可用的 Tesseract，v0.4.0 修复连续扫描内存/多表/方向/名称并新增离线商品条码提取，v0.5.0 新增系统相机拍摄入口（私有临时文件、单次URI授权、无新增权限），v0.6.0 仿照 Kioku Ledger 将首屏改为品牌 Home+副标题、拍照/相册同行明确命名，并为 Food/摄入/OCR 增加钠 Na（mg，schema2，旧数据无损迁移）；v0.6.1 重整扫描结果动作区并修复竖排矿物合并框导致的钠漏识；v0.7.0 新增离线「AI 摄入导入」；v0.7.1 打磨Home层级/精度/钠参考/紧凑餐次/克重前置；v0.8.0 交付条码闭环+纯ZXing扫码、目标克重/常用单位/复制上一餐、快照与软归档、计划钠上限、SAF JSON备份与CSV分析。后续路线见 [ROADMAP.md](ROADMAP.md)，详见 [OCR.md](OCR.md)、[AI_IMPORT.md](AI_IMPORT.md)、[VERIFICATION.md](VERIFICATION.md)。本文件继续作为 v0.1.0 的范围与验收基线；其中「明确不在 v0.1」的 OCR、条码与拍摄项已在后续版本变更。
+> 后续版本：v0.2.0 新增离线 OCR，v0.3.0 以 RapidOCR 替换真实照片不可用的 Tesseract，v0.4.0 修复连续扫描内存/多表/方向/名称并新增离线商品条码提取，v0.5.0 新增系统相机拍摄入口（私有临时文件、单次URI授权、无新增权限），v0.6.0 仿照 Kioku Ledger 将首屏改为品牌 Home+副标题、拍照/相册同行明确命名，并为 Food/摄入/OCR 增加钠 Na（mg，schema2，旧数据无损迁移）；v0.6.1 重整扫描结果动作区并修复竖排矿物合并框导致的钠漏识；v0.7.0 新增离线「AI 摄入导入」；v0.7.1 打磨Home层级/精度/钠参考/紧凑餐次/克重前置；v0.8.0 交付条码闭环+纯ZXing扫码、目标克重/常用单位/复制上一餐、快照与软归档、计划钠上限、SAF JSON备份与CSV分析；v0.9.0 交付组合餐/食谱模板、5-tab原生Canvas趋势、体重/饮水记录、OCR kJ↔kcal/基准/NRV辅助换算（schema4）。后续路线见 [ROADMAP.md](ROADMAP.md)，详见 [OCR.md](OCR.md)、[AI_IMPORT.md](AI_IMPORT.md)、[VERIFICATION.md](VERIFICATION.md)。本文件继续作为 v0.1.0 的范围与验收基线；其中「明确不在 v0.1」的 OCR、条码与拍摄项已在后续版本变更。
 
 > 状态：已定稿，作为首个可交付版本的范围与验收依据。
 >

@@ -71,6 +71,28 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         )
         db.execSQL("CREATE INDEX idx_food_units_food ON food_units(food_id)")
         db.execSQL(
+            "CREATE TABLE meal_templates (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "name TEXT NOT NULL," +
+                "created_at INTEGER NOT NULL," +
+                "updated_at INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE meal_template_items (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "template_id INTEGER NOT NULL," +
+                "food_id INTEGER NOT NULL," +
+                "quantity REAL NOT NULL," +
+                "sort_order INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execSQL("CREATE INDEX idx_template_items_template ON meal_template_items(template_id)")
+        db.execSQL(
+            "CREATE TABLE body_logs (" +
+                "epoch_day INTEGER PRIMARY KEY," +
+                "weight_kg REAL," +
+                "water_ml REAL)"
+        )
+        db.execSQL(
             "CREATE TABLE plan (" +
                 "id INTEGER PRIMARY KEY CHECK(id = 1)," +
                 "kcal INTEGER NOT NULL," +
@@ -127,6 +149,30 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                     "sort_order INTEGER NOT NULL DEFAULT 0)"
             )
             db.execSQL("CREATE INDEX idx_food_units_food ON food_units(food_id)")
+        }
+        if (oldVersion < 4) {
+            db.execSQL(
+                "CREATE TABLE meal_templates (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "name TEXT NOT NULL," +
+                    "created_at INTEGER NOT NULL," +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            db.execSQL(
+                "CREATE TABLE meal_template_items (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "template_id INTEGER NOT NULL," +
+                    "food_id INTEGER NOT NULL," +
+                    "quantity REAL NOT NULL," +
+                    "sort_order INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execSQL("CREATE INDEX idx_template_items_template ON meal_template_items(template_id)")
+            db.execSQL(
+                "CREATE TABLE body_logs (" +
+                    "epoch_day INTEGER PRIMARY KEY," +
+                    "weight_kg REAL," +
+                    "water_ml REAL)"
+            )
         }
     }
 
@@ -456,6 +502,163 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         return out
     }
 
+    private fun templateItems(templateId: Long): List<MealTemplateItem> {
+        val out = ArrayList<MealTemplateItem>()
+        readableDatabase.query(
+            "meal_template_items", null, "template_id = ?", arrayOf(templateId.toString()),
+            null, null, "sort_order ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) out.add(
+                MealTemplateItem(
+                    id = c.getLong(c.getColumnIndexOrThrow("id")),
+                    templateId = c.getLong(c.getColumnIndexOrThrow("template_id")),
+                    foodId = c.getLong(c.getColumnIndexOrThrow("food_id")),
+                    quantity = c.getDouble(c.getColumnIndexOrThrow("quantity")),
+                    sortOrder = c.getInt(c.getColumnIndexOrThrow("sort_order"))
+                )
+            )
+        }
+        return out
+    }
+
+    fun templates(): List<MealTemplate> {
+        val out = ArrayList<MealTemplate>()
+        readableDatabase.query(
+            "meal_templates", null, null, null, null, null, "updated_at DESC, id DESC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(c.getColumnIndexOrThrow("id"))
+                out.add(
+                    MealTemplate(
+                        id = id,
+                        name = c.getString(c.getColumnIndexOrThrow("name")),
+                        items = templateItems(id),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                        updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at"))
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    fun templateById(id: Long): MealTemplate? =
+        templates().firstOrNull { it.id == id }
+
+    fun saveTemplate(template: MealTemplate): Long {
+        require(template.name.isNotBlank() && template.items.isNotEmpty()) { "Template name and items are required" }
+        for (item in template.items) require(foodById(item.foodId) != null) { "Template food does not exist" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            val templateId: Long
+            if (template.id == 0L) {
+                templateId = db.insertOrThrow(
+                    "meal_templates", null,
+                    ContentValues().apply {
+                        put("name", template.name.trim())
+                        put("created_at", if (template.createdAt != 0L) template.createdAt else now)
+                        put("updated_at", now)
+                    }
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("name", template.name.trim())
+                    put("updated_at", now)
+                }
+                val changed = db.update(
+                    "meal_templates", values, "id = ?", arrayOf(template.id.toString())
+                )
+                require(changed == 1) { "Template does not exist" }
+                templateId = template.id
+                db.delete("meal_template_items", "template_id = ?", arrayOf(templateId.toString()))
+            }
+            for ((index, item) in template.items.withIndex()) {
+                db.insertOrThrow(
+                    "meal_template_items", null,
+                    ContentValues().apply {
+                        put("template_id", templateId)
+                        put("food_id", item.foodId)
+                        put("quantity", item.quantity)
+                        put("sort_order", index + 1)
+                    }
+                )
+            }
+            db.setTransactionSuccessful()
+            return templateId
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun deleteTemplate(id: Long): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("meal_template_items", "template_id = ?", arrayOf(id.toString()))
+            val n = db.delete("meal_templates", "id = ?", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+            return n
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun bodyLog(epochDay: Long): BodyLog? {
+        readableDatabase.query(
+            "body_logs", null, "epoch_day = ?", arrayOf(epochDay.toString()), null, null, null
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            val wi = c.getColumnIndexOrThrow("weight_kg")
+            val ti = c.getColumnIndexOrThrow("water_ml")
+            return BodyLog(
+                epochDay = epochDay,
+                weightKg = if (c.isNull(wi)) null else c.getDouble(wi),
+                waterMl = if (c.isNull(ti)) null else c.getDouble(ti)
+            )
+        }
+    }
+
+    fun bodyLogs(fromDay: Long, toDay: Long): List<BodyLog> {
+        val out = ArrayList<BodyLog>()
+        readableDatabase.query(
+            "body_logs", null, "epoch_day >= ? AND epoch_day <= ?",
+            arrayOf(fromDay.toString(), toDay.toString()), null, null, "epoch_day ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                val wi = c.getColumnIndexOrThrow("weight_kg")
+                val ti = c.getColumnIndexOrThrow("water_ml")
+                out.add(
+                    BodyLog(
+                        epochDay = c.getLong(c.getColumnIndexOrThrow("epoch_day")),
+                        weightKg = if (c.isNull(wi)) null else c.getDouble(wi),
+                        waterMl = if (c.isNull(ti)) null else c.getDouble(ti)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    fun saveBodyLog(log: BodyLog) {
+        if (log.weightKg == null && log.waterMl == null) {
+            writableDatabase.delete("body_logs", "epoch_day = ?", arrayOf(log.epochDay.toString()))
+            return
+        }
+        writableDatabase.insertWithOnConflict(
+            "body_logs", null,
+            ContentValues().apply {
+                put("epoch_day", log.epochDay)
+                if (log.weightKg == null) putNull("weight_kg") else put("weight_kg", log.weightKg)
+                if (log.waterMl == null) putNull("water_ml") else put("water_ml", log.waterMl)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun allBodyLogs(): List<BodyLog> = bodyLogs(Long.MIN_VALUE, Long.MAX_VALUE)
+
     /** Everything needed for a portable JSON backup, including archived foods and snapshot rows. */
     fun backupPayload(appVersion: String, exportedAt: String): BackupPayload = BackupPayload(
         schemaVersion = BackupCodec.SCHEMA_VERSION,
@@ -465,7 +668,9 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         foods = foods(includeArchived = true),
         barcodes = allBarcodes(),
         units = allFoodUnits(),
-        entries = allEntries()
+        entries = allEntries(),
+        templates = templates(),
+        bodyLogs = allBodyLogs()
     )
 
     /**
@@ -477,6 +682,9 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
         db.beginTransaction()
         try {
             db.delete("entries", null, null)
+            db.delete("meal_template_items", null, null)
+            db.delete("meal_templates", null, null)
+            db.delete("body_logs", null, null)
             db.delete("food_barcodes", null, null)
             db.delete("food_units", null, null)
             db.delete("foods", null, null)
@@ -517,6 +725,40 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             for (e in payload.entries) {
                 val values = entryValues(e).apply { put("id", e.id) }
                 db.insertOrThrow("entries", null, values)
+            }
+            for (template in payload.templates) {
+                val tid = template.id
+                db.insertOrThrow(
+                    "meal_templates", null,
+                    ContentValues().apply {
+                        put("id", tid)
+                        put("name", template.name)
+                        put("created_at", template.createdAt)
+                        put("updated_at", template.updatedAt)
+                    }
+                )
+                for ((index, item) in template.items.withIndex()) {
+                    db.insertOrThrow(
+                        "meal_template_items", null,
+                        ContentValues().apply {
+                            put("id", if (item.id > 0) item.id else 0)
+                            put("template_id", tid)
+                            put("food_id", item.foodId)
+                            put("quantity", item.quantity)
+                            put("sort_order", if (item.sortOrder != 0) item.sortOrder else index + 1)
+                        }
+                    )
+                }
+            }
+            for (log in payload.bodyLogs) {
+                db.insertOrThrow(
+                    "body_logs", null,
+                    ContentValues().apply {
+                        put("epoch_day", log.epochDay)
+                        if (log.weightKg == null) putNull("weight_kg") else put("weight_kg", log.weightKg)
+                        if (log.waterMl == null) putNull("water_ml") else put("water_ml", log.waterMl)
+                    }
+                )
             }
             val plan = payload.plan
             db.insertOrThrow(
@@ -566,7 +808,7 @@ class IntakeStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "kioku-intake.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
     }
 }
 

@@ -71,7 +71,8 @@ internal object BackupPage {
                             .body(
                                 L.t(
                                     "backup_import_confirm_body",
-                                    p.foods.size, p.entries.size, p.barcodes.size, p.units.size
+                                    p.foods.size, p.entries.size, p.barcodes.size, p.units.size,
+                                    p.templates.size, p.bodyLogs.size
                                 )
                             )
                             .negative(L.t("cancel"))

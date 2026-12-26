@@ -2,6 +2,41 @@
 
 环境：Windows；android-37.0 / build-tools 36.0.0，kotlinc 2.4.21；Android 模拟器 Medium_Phone_API_37.0（Android 17 / API 37，x86_64，1080×2400，软件 GPU）。没有在实体手机做全量回归。
 
+## v0.9.0 · 组合餐模板 / Canvas 趋势 / 体重饮水 / OCR 换算
+
+最终产物：**`KiokuIntake-0.9.0.apk`，51,525,259 bytes**，SHA-256 `DD4ACA6CCA7C337B813774E609F00B8152AC5F88D2AC90BFDBCDE2FF6A8F0130`；versionCode11 / versionName0.9.0；v2/v3通过；`aapt2 dump permissions`仅package行。schema **3→4**。
+
+### 自动检查
+
+- shared29；domain **107 passed**（新增模板校验/合计/快照语义 helper、BodyLog 校验、7日趋势/日均/宏量占比/体重变化/饮水均值、备份含模板+body_logs往返）；OCR **558 passed**（原386+172 kJ/kcal/基准/NRV）；i18n **428/428**；M3E **35 files**、每页唯一hero（含Trends/Templates）、50 Rounded、零权限；icons **47**；OCR资产与diff检查通过。
+- 无Gradle/AndroidX/Compose/新依赖；`check_m3e`确认无原始hex/固定动画等。JSON备份沿用schema_version1并新增可选`templates`/`body_logs`；旧v0.8 JSON缺少两字段时按空导入（测试覆盖）。
+
+### 组合餐模板（Android17模拟器实测）
+
+- Foods→「Meal templates」→空列表hero「Templates: 0」→New template→命名`OatBreakfast`→Add ingredient选Rolled oats（默认40g×1）→再选Milk（250ml×1）；模板合计显示`307 kcal · Protein 13 g · Carbs 38 g · Fat 11.3 g · Sodium 110 mg (total)`；列表卡显示两原料最终量、整份/展开/编辑入口（`v090_templates_after_restore.png`）。
+- 整份记一条：选Breakfast确认→Home 134→441kcal；再展开为原料→Home 441→748kcal；滚动列表见`OatBreakfast 307 kcal`一行、`Rolled oats 40 g`与`Milk 250 ml`各一行（`v090_home_template_entries.png`）。
+- 模板编辑/删除与食物选择器已编译并通过UI路径（新增、编辑名称、添加、移除、保存）；未在实机逐一验证非法份量错误提示，但纯测试`validateTemplate`覆盖空名/超长/空原料/0.001份拒绝。
+- 模板合计按当前食物营养实时计算；已写入历史为快照，编辑/删除模板不回写（代码语义+已有快照流程）；未做修改模板后的历史对照实机步骤。
+
+### Canvas 趋势 + 体重/饮水（Android17模拟器实测）
+
+- 底部5 tab正常排布（Home/Plan/Trends/Foods/Settings）；打开Trends：hero「7-day average intake 134 kcal / 1 of 7 days logged」、7/30切换、Canvas热量柱+目标虚线（2,000）、宏量堆叠条/百分比、钠均值卡、体重饮水卡（`v090_trends.png`）。
+- 体重/饮水输入70.5、1500→保存→重新滚动：`Latest weight 70.5 kg`、`Average water 1500 ml per logged day`、两字段回填；体重折线Canvas出现（`v090_trends_body_saved.png`）。清空两项=删除已由代码/校验覆盖，未实机演练清除。
+- 30天切换按钮已接通，`TrendMath` days=30纯逻辑通过；实机主要截图7天视图（30天标签/柱排布未截图验收）。空数据日仍画轴/目标线，单记录柱/点可显示。
+
+### OCR 换算（Android17模拟器实测，系统图片选择器 + RapidOCR）
+
+- `conversion_full.png`（每100g、1800千焦、每份30g）：识别为kcal默认430.21；点kJ→Energy(kJ)=1800，原文提示仍可读；点Per serving→energy540kJ、protein3.75、carbs16.8、fat2.46、sodium60，Serving description=`30 g`，显示「All nutrients scaled using the 30 g serving.」。
+- 输入名称`TestOats`后保存：编辑器显示129.1kcal、Per serving·30g、3.75/16.8/2.46/60mg，证明显示kJ保存回kcal且基准换算正确（`v090_ocr_saved_editor.png`）。
+- `conversion_nrv.png`（只有NRV%，无克数；每份30g）：初始能量/宏量/钠为空且needs review；点「Fill from NRV%」→能量421.61kcal、蛋白12.6、碳水57、脂肪8.4、钠200，全部Review并出现「NRV back-calculation — needs review」；再滚动仍全部Review（`v090_ocr_nrv_after2.png`）。空字段才填、超出可保存范围不填、无唯一NRV不填等由172新断言覆盖。
+- 基准未知、无效能量/营养值阻止切换及每份模式改份量保持per100值：由纯测试覆盖并编译；实机未逐项演练错误弹层。原v0.6–0.8 OCR解析386断言仍全过。
+
+### 备份 / 迁移 / 实体部署
+
+- v0.9设置SAF导出`kioku-intake-backup-2026-12-26-v9.json`（5663 bytes）：含`"templates"`、`"body_logs"`、`"weight_kg":70.5`、`"water_ml":1500`、`OatBreakfast`、`TestOats`；旧v0.8导出文件（4484 bytes，无两新字段）仍在且可被同格式兼容解析。
+- 导入该v9备份：确认文案列出`25 foods, 4 intake entries, 1 barcodes, 1 common units, 1 meal templates, 1 body-log days`；Replace and import→`Backup imported / Restored 25 foods and 4 intake entries`→Home 748kcal；进入Trends确认70.5/1500回来，进入Meal templates确认OatBreakfast与原料仍在（`v090_templates_after_restore.png`）。无SQLite/AndroidRuntime错误。
+- **实体 PLZ110**：`install -r`成功 `versionCode10/0.8.0→11/0.9.0`（lastUpdateTime 2026-12-26 23:08:44，保留数据）；回12月25日仍显示原134kcal、3.9/21.4/2.8与`Daily limit 2.8 / 2,000 mg`（迁移前计划设置原样保留）、扫码/复制入口正常；截图`v090_plz110_home.png`。未在真机加模板/体重或执行OCR写操作，避免改真实数据。
+
 ## v0.8.0 · 条码闭环/单位克重/软归档/钠计划/本地备份
 
 最终产物：**`KiokuIntake-0.8.0.apk`，51,463,453 bytes**，SHA-256 `88D5EE362F4473E5FFB455FD683FC805CE99A9173638460A281AB2A6B3831F0C`；versionCode10 / versionName0.8.0；v2/v3通过；`aapt2 dump permissions`仅package行（零权限）。DB schema **2→3**。

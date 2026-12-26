@@ -158,6 +158,39 @@ data class FoodBarcode(
     val createdAt: Long = 0
 )
 
+data class MealTemplateItem(
+    val id: Long = 0,
+    val templateId: Long = 0,
+    val foodId: Long,
+    val quantity: Double = 1.0,
+    val sortOrder: Int = 0
+)
+
+/** A local combo meal / recipe template; ingredients resolve against the current food library. */
+data class MealTemplate(
+    val id: Long = 0,
+    val name: String,
+    val items: List<MealTemplateItem> = emptyList(),
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0
+) {
+    fun totalNutrition(foodById: (Long) -> Food?): Nutrition {
+        var sum = Nutrition.ZERO
+        for (item in items) {
+            val food = foodById(item.foodId) ?: continue
+            sum += food.unit.scaled(item.quantity)
+        }
+        return sum
+    }
+}
+
+/** Optional per-day body records. Both values are nullable so either may be logged alone. */
+data class BodyLog(
+    val epochDay: Long,
+    val weightKg: Double? = null,
+    val waterMl: Double? = null
+)
+
 sealed class BarcodeBindResult {
     data class Bound(val barcode: FoodBarcode) : BarcodeBindResult()
     data class AlreadyOnFood(val barcode: FoodBarcode) : BarcodeBindResult()
@@ -200,7 +233,15 @@ enum class IntakeError {
     FOOD_SODIUM_OUT_OF_RANGE,
     FOOD_UNIT_LABEL,
     FOOD_UNIT_AMOUNT_FORMAT,
-    FOOD_UNIT_AMOUNT_OUT_OF_RANGE
+    FOOD_UNIT_AMOUNT_OUT_OF_RANGE,
+    TEMPLATE_NAME_BLANK,
+    TEMPLATE_NAME_TOO_LONG,
+    TEMPLATE_ITEMS_EMPTY,
+    TEMPLATE_ITEM_INVALID,
+    BODY_WEIGHT_FORMAT,
+    BODY_WEIGHT_OUT_OF_RANGE,
+    BODY_WATER_FORMAT,
+    BODY_WATER_OUT_OF_RANGE
 }
 
 /** Outcome of validating user-entered text: a typed value or a stable error code. */
@@ -262,6 +303,11 @@ object IntakeRules {
     const val FOOD_UNIT_LABEL_MAX = 20
     const val FOOD_UNIT_AMOUNT_MIN = 0.01
     const val FOOD_UNIT_AMOUNT_MAX = 10_000.0
+    const val TEMPLATE_NAME_MAX = 60
+    const val BODY_WEIGHT_MIN = 20.0
+    const val BODY_WEIGHT_MAX = 300.0
+    const val BODY_WATER_MIN = 1.0
+    const val BODY_WATER_MAX = 10_000.0
 
     private val DECIMAL_PATTERN = Regex("""^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$""")
     private val INTEGER_PATTERN = Regex("""^[+-]?[0-9]+$""")
@@ -346,6 +392,43 @@ object IntakeRules {
             is IntakeResult.Invalid -> return parsed
         }
         return IntakeResult.Valid(FoodUnit(foodId = foodId, label = clean, amount = amount, unit = unit))
+    }
+
+    /** Validates template name and ingredient quantities; food existence is enforced by the store. */
+    fun validateTemplate(name: String, items: List<MealTemplateItem>): IntakeResult<MealTemplate> {
+        val clean = name.trim()
+        if (clean.isEmpty()) return IntakeResult.Invalid(IntakeError.TEMPLATE_NAME_BLANK)
+        if (clean.length > TEMPLATE_NAME_MAX) return IntakeResult.Invalid(IntakeError.TEMPLATE_NAME_TOO_LONG)
+        if (items.isEmpty()) return IntakeResult.Invalid(IntakeError.TEMPLATE_ITEMS_EMPTY)
+        for (item in items) {
+            if (item.foodId <= 0L || !item.quantity.isFinite() ||
+                item.quantity < QUANTITY_MIN || item.quantity > QUANTITY_MAX
+            ) return IntakeResult.Invalid(IntakeError.TEMPLATE_ITEM_INVALID)
+        }
+        return IntakeResult.Valid(MealTemplate(name = clean, items = items))
+    }
+
+    /** Optional per-day body record; blank fields are stored as null. Both blank clears the row. */
+    fun validateBodyLog(epochDay: Long, weightText: String, waterText: String): IntakeResult<BodyLog> {
+        val weight = if (weightText.isBlank()) null else when (
+            val parsed = parseRangedDecimal(
+                weightText, BODY_WEIGHT_MIN, BODY_WEIGHT_MAX,
+                IntakeError.BODY_WEIGHT_FORMAT, IntakeError.BODY_WEIGHT_OUT_OF_RANGE
+            )
+        ) {
+            is IntakeResult.Valid -> parsed.value
+            is IntakeResult.Invalid -> return parsed
+        }
+        val water = if (waterText.isBlank()) null else when (
+            val parsed = parseRangedDecimal(
+                waterText, BODY_WATER_MIN, BODY_WATER_MAX,
+                IntakeError.BODY_WATER_FORMAT, IntakeError.BODY_WATER_OUT_OF_RANGE
+            )
+        ) {
+            is IntakeResult.Valid -> parsed.value
+            is IntakeResult.Invalid -> return parsed
+        }
+        return IntakeResult.Valid(BodyLog(epochDay = epochDay, weightKg = weight, waterMl = water))
     }
 
     /**

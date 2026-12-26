@@ -1,6 +1,13 @@
 package com.kiokunominamo.intake
 
-enum class OcrNotice { MULTIPLE_TABLES, ROTATED_FOR_OCR, TEXT_REPAIRED, INFERRED_FROM_ROW }
+enum class OcrNotice {
+    MULTIPLE_TABLES,
+    ROTATED_FOR_OCR,
+    TEXT_REPAIRED,
+    INFERRED_FROM_ROW,
+    /** User-triggered GB 28050 NRV backfill; the filled fields are low-confidence Review. */
+    NRV_BACKFILLED
+}
 
 /**
  * Pure post-processing between the OCR parser and the editable Scan UI.

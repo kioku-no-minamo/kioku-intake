@@ -12,6 +12,9 @@ data class OcrTextLine(val text: String, val confidence: Int = 100)
 /** The reference basis printed on the label. */
 enum class OcrBasis { PER_100_G, PER_100_ML, PER_SERVING, UNKNOWN }
 
+/** The unit of a serving amount (or of the label's per-100 basis when no serving is printed). */
+enum class OcrServingUnit { GRAM, MILLILITER, UNKNOWN }
+
 /**
  * Conservative, editable draft produced from a nutrition-label OCR pass.
  *
@@ -38,7 +41,30 @@ data class OcrDraft(
     val nameExplicit: Boolean = false,
     /** Sodium in milligrams per label basis, normalized decimal text; blank when absent. */
     val sodiumMg: String = "",
-    val sodiumConfidence: Int = 0
+    val sodiumConfidence: Int = 0,
+    /** Printed kJ energy per label basis, normalized decimal text; blank when the label has no kJ. */
+    val energyKj: String = "",
+    /** Printed kcal energy per label basis, normalized decimal text; blank when the label has no kcal. */
+    val energyKcal: String = "",
+    /** Numeric grams/millilitres of one serving when the label states it; blank otherwise. */
+    val servingAmount: String = "",
+    /**
+     * Unit of [servingAmount]. For a per-100 label without a serving phrase this is the basis
+     * unit (grams for PER_100_G, millilitres for PER_100_ML); otherwise UNKNOWN when no clear
+     * g/ml serving amount was recognized.
+     */
+    val servingUnit: OcrServingUnit = OcrServingUnit.UNKNOWN,
+    /**
+     * GB 28050 NRV% recognized on that nutrient's own row. These stay blank unless the label
+     * shows an NRV column/header, and only a single unambiguous percentage on the row is kept.
+     * The parser never converts an NRV% into an amount; [OcrConversions.fillMissingFromNrv]
+     * does that only when the user asks, and only for blank fields.
+     */
+    val energyNrvPercent: String = "",
+    val proteinNrvPercent: String = "",
+    val carbsNrvPercent: String = "",
+    val fatNrvPercent: String = "",
+    val sodiumNrvPercent: String = ""
 ) {
     /** Number of nonblank fields among the seven editable fields (name, serving, kcal, protein, carbs, fat, sodium). */
     fun presentCount(): Int =
@@ -159,6 +185,15 @@ object OcrParser {
     private val PER_SERVING_REGEX =
         Regex("每(?:一|1)?份|per(?:serving|serve)|servingsize|eachserving|everyserving")
     private val WEAK_SERVING_REGEX = Regex("份量")
+    /**
+     * A serving-size phrase that may carry a g/ml quantity: "每份 30克", "一份 30克",
+     * "Serving size 2/3 cup (55g)", "1 serving (30 g)". Used only to recover the serving
+     * amount for conversions; it does not change the parsed basis.
+     */
+    private val SERVING_MARK_REGEX = Regex(
+        "每\\s*(?:一|1)?\\s*份|一\\s*份|1\\s*份|份\\s*量|" +
+            "(?<![a-z])(?:serving\\s*size|(?:per|each|1|one)\\s*serv(?:ing|e)|servings?)(?![a-z])"
+    )
 
     private val SIZE_WORD_REGEX = Regex(
         "(?<![a-z])(?:cups?|tbsp\\.?|tsp|tablespoons?|teaspoons?|pieces?|slices?|packets?|packs?|bars?|" +
@@ -222,7 +257,7 @@ object OcrParser {
         "双", "磅"
     ).sortedByDescending { it.length }
 
-    private enum class UnitKind { KCAL, KJ, GRAM, MG, OTHER }
+    private enum class UnitKind { KCAL, KJ, GRAM, ML, MG, OTHER }
 
     private enum class MacroField { PROTEIN, CARBS, FAT }
 
@@ -236,6 +271,17 @@ object OcrParser {
     private data class GapInfo(val headerUnit: UnitKind?)
 
     private data class EnergyCandidate(val kind: UnitKind, val value: String)
+
+    private data class EnergyRead(
+        val kcal: String?,
+        val energyKcal: String?,
+        val energyKj: String?,
+        val nrvPercent: String?
+    )
+
+    private data class MacroRead(val value: String?, val nrvPercent: String?)
+
+    private data class SodiumRead(val value: String?, val nrvPercent: String?)
 
     /**
      * Parse plain OCR text: split on CR/LF, ignore blank lines, and give every line confidence
@@ -332,6 +378,23 @@ object OcrParser {
             }
         }
 
+        // A separate serving phrase can exist even on a per-100 label ("每份 30克"); the number
+        // is needed to switch the editable values between per 100 and per serving.
+        var servingAmount = ""
+        var servingUnit = when (basis) {
+            OcrBasis.PER_100_G -> OcrServingUnit.GRAM
+            OcrBasis.PER_100_ML -> OcrServingUnit.MILLILITER
+            else -> OcrServingUnit.UNKNOWN
+        }
+        val servingQuantity = findServingQuantity(parsed)
+        if (servingQuantity != null) {
+            servingAmount = servingQuantity.first
+            servingUnit = servingQuantity.second
+        }
+        // Percentages are only treated as GB 28050 NRV% when the label shows an NRV column.
+        // Otherwise a "% Daily Value" (different reference values) must never be back-filled.
+        val captureNrv = hasNrvColumn(parsed)
+
         var kcal = ""
         var kcalConfidence = 0
         var protein = ""
@@ -342,41 +405,75 @@ object OcrParser {
         var fatConfidence = 0
         var sodiumMg = ""
         var sodiumConfidence = 0
+        var energyKj = ""
+        var energyKcal = ""
+        var energyNrvPercent = ""
+        var proteinNrvPercent = ""
+        var carbsNrvPercent = ""
+        var fatNrvPercent = ""
+        var sodiumNrvPercent = ""
 
         for (line in parsed) {
-            if (kcal.isEmpty()) {
-                val value = extractEnergy(line.work)
-                if (value != null) {
-                    kcal = value
-                    kcalConfidence = line.confidence
+            if (kcal.isEmpty() || energyNrvPercent.isEmpty()) {
+                val read = extractEnergy(line.work, captureNrv)
+                if (read != null) {
+                    if (kcal.isEmpty() && read.kcal != null) {
+                        kcal = read.kcal
+                        kcalConfidence = line.confidence
+                        energyKj = read.energyKj ?: ""
+                        energyKcal = read.energyKcal ?: ""
+                    }
+                    if (energyNrvPercent.isEmpty() && read.nrvPercent != null) {
+                        energyNrvPercent = read.nrvPercent
+                    }
                 }
             }
-            if (protein.isEmpty()) {
-                val value = extractMacro(line.work, MacroField.PROTEIN)
-                if (value != null) {
-                    protein = value
-                    proteinConfidence = line.confidence
+            if (protein.isEmpty() || proteinNrvPercent.isEmpty()) {
+                val read = extractMacro(line.work, MacroField.PROTEIN, captureNrv)
+                if (read != null) {
+                    if (protein.isEmpty() && read.value != null) {
+                        protein = read.value
+                        proteinConfidence = line.confidence
+                    }
+                    if (proteinNrvPercent.isEmpty() && read.nrvPercent != null) {
+                        proteinNrvPercent = read.nrvPercent
+                    }
                 }
             }
-            if (carbs.isEmpty()) {
-                val value = extractMacro(line.work, MacroField.CARBS)
-                if (value != null) {
-                    carbs = value
-                    carbsConfidence = line.confidence
+            if (carbs.isEmpty() || carbsNrvPercent.isEmpty()) {
+                val read = extractMacro(line.work, MacroField.CARBS, captureNrv)
+                if (read != null) {
+                    if (carbs.isEmpty() && read.value != null) {
+                        carbs = read.value
+                        carbsConfidence = line.confidence
+                    }
+                    if (carbsNrvPercent.isEmpty() && read.nrvPercent != null) {
+                        carbsNrvPercent = read.nrvPercent
+                    }
                 }
             }
-            if (fat.isEmpty()) {
-                val value = extractMacro(line.work, MacroField.FAT)
-                if (value != null) {
-                    fat = value
-                    fatConfidence = line.confidence
+            if (fat.isEmpty() || fatNrvPercent.isEmpty()) {
+                val read = extractMacro(line.work, MacroField.FAT, captureNrv)
+                if (read != null) {
+                    if (fat.isEmpty() && read.value != null) {
+                        fat = read.value
+                        fatConfidence = line.confidence
+                    }
+                    if (fatNrvPercent.isEmpty() && read.nrvPercent != null) {
+                        fatNrvPercent = read.nrvPercent
+                    }
                 }
             }
-            if (sodiumMg.isEmpty()) {
-                val value = extractSodium(line.work)
-                if (value != null) {
-                    sodiumMg = value
-                    sodiumConfidence = line.confidence
+            if (sodiumMg.isEmpty() || sodiumNrvPercent.isEmpty()) {
+                val read = extractSodium(line.work, captureNrv)
+                if (read != null) {
+                    if (sodiumMg.isEmpty() && read.value != null) {
+                        sodiumMg = read.value
+                        sodiumConfidence = line.confidence
+                    }
+                    if (sodiumNrvPercent.isEmpty() && read.nrvPercent != null) {
+                        sodiumNrvPercent = read.nrvPercent
+                    }
                 }
             }
         }
@@ -397,7 +494,16 @@ object OcrParser {
             basis = basis,
             nameExplicit = nameExplicit,
             sodiumMg = sodiumMg,
-            sodiumConfidence = sodiumConfidence
+            sodiumConfidence = sodiumConfidence,
+            energyKj = energyKj,
+            energyKcal = energyKcal,
+            servingAmount = servingAmount,
+            servingUnit = servingUnit,
+            energyNrvPercent = energyNrvPercent,
+            proteinNrvPercent = proteinNrvPercent,
+            carbsNrvPercent = carbsNrvPercent,
+            fatNrvPercent = fatNrvPercent,
+            sodiumNrvPercent = sodiumNrvPercent
         )
     }
 
@@ -594,16 +700,85 @@ object OcrParser {
     // ---- serving --------------------------------------------------------------------------
 
     private fun servingPhrase(lines: List<ParsedLine>, index: Int): String {
-        if (index !in lines.indices) return ""
-        val first = lines[index]
-        var phrase = first.display
-        if (!hasSizeInfo(first) && index + 1 < lines.size && canContinueServing(lines[index + 1])) {
-            phrase = phrase + " " + lines[index + 1].display
-        }
-        val cleaned = phrase.trim()
+        val cleaned = servingPhraseRaw(lines, index)
         if (cleaned.isEmpty()) return ""
         return if (cleaned.length > SERVING_MAX) cleaned.substring(0, SERVING_MAX).trimEnd() else cleaned
     }
+
+    /**
+     * Untruncated serving phrase. Joins the next line when the first line has no size info, or
+     * when a serving marker still lacks a gram/millilitre quantity and the next line carries one
+     * (e.g. "一份" followed by "30克", or "Serving size" followed by "(240 ml)").
+     */
+    private fun servingPhraseRaw(lines: List<ParsedLine>, index: Int): String {
+        if (index !in lines.indices) return ""
+        val first = lines[index]
+        var phrase = first.display
+        if (index + 1 < lines.size && canContinueServing(lines[index + 1]) &&
+            (!hasSizeInfo(first) ||
+                (servingQuantityFromPhrase(phrase) == null && hasGmlQuantity(lines[index + 1].display)))
+        ) {
+            phrase = phrase + " " + lines[index + 1].display
+        }
+        return phrase.trim()
+    }
+
+    /**
+     * First clear gram/millilitre quantity that follows a serving marker ("每份", "份量",
+     * "Serving size", "1 serving", ...). A cup/piece count alone is not enough; an explicit
+     * gram or millilitre amount, including a parenthesised one such as "(55g)", is required.
+     */
+    private fun findServingQuantity(lines: List<ParsedLine>): Pair<String, OcrServingUnit>? {
+        for (i in lines.indices) {
+            val phrase = servingPhraseRaw(lines, i)
+            if (phrase.isEmpty()) continue
+            val quantity = servingQuantityFromPhrase(phrase) ?: continue
+            return quantity
+        }
+        return null
+    }
+
+    private fun servingQuantityFromPhrase(phrase: String): Pair<String, OcrServingUnit>? {
+        val lower = phrase.lowercase()
+        for (marker in SERVING_MARK_REGEX.findAll(lower)) {
+            for (number in NUMBER_REGEX.findAll(lower, marker.range.last + 1)) {
+                val raw = number.value
+                if (raw.startsWith("-") || raw.length > MAX_NUMBER_LENGTH) continue
+                val unit = unitAfter(lower, number.range.last + 1, lower.length) ?: continue
+                val kind = when (unit) {
+                    UnitKind.GRAM -> OcrServingUnit.GRAM
+                    UnitKind.ML -> OcrServingUnit.MILLILITER
+                    else -> continue
+                }
+                val value = normalizeUnsignedDecimal(raw) ?: continue
+                return value to kind
+            }
+        }
+        return null
+    }
+
+    private fun hasGmlQuantity(phrase: String): Boolean {
+        val lower = phrase.lowercase()
+        for (number in NUMBER_REGEX.findAll(lower)) {
+            val raw = number.value
+            if (raw.startsWith("-") || raw.length > MAX_NUMBER_LENGTH) continue
+            val unit = unitAfter(lower, number.range.last + 1, lower.length) ?: continue
+            if (unit == UnitKind.GRAM || unit == UnitKind.ML) return true
+        }
+        return false
+    }
+
+    /**
+     * True when the label shows an NRV column/header. English "Nutrition Facts" labels print
+     * % Daily Value against different reference intakes, so their percentages are never used as
+     * GB 28050 NRV% values (and never back-calculated).
+     */
+    private fun hasNrvColumn(lines: List<ParsedLine>): Boolean =
+        lines.any { line ->
+            val compact = line.compact
+            compact.contains("nrv") || compact.contains("营养素参考值") ||
+                compact.contains("營養素參考值")
+        }
 
     private fun canContinueServing(line: ParsedLine): Boolean {
         if (looksLikeNutrientRow(line.work)) return false
@@ -636,6 +811,8 @@ object OcrParser {
         unit == "kj" || unit.startsWith("kilojoule") || unit == "千焦" || unit == "千焦耳" -> UnitKind.KJ
         unit == "g" || unit == "gm" || unit == "gms" || unit == "gram" || unit == "grams" ||
             unit == "克" || unit == "公克" -> UnitKind.GRAM
+        unit == "ml" || unit.startsWith("milliliter") || unit.startsWith("millilitre") ||
+            unit == "毫升" -> UnitKind.ML
         unit == "mg" || unit == "mgs" || unit == "毫克" || unit == "㎎" -> UnitKind.MG
         unit.isEmpty() -> null
         else -> UnitKind.OTHER
@@ -705,12 +882,35 @@ object OcrParser {
 
     // ---- per-field extraction -------------------------------------------------------------
 
-    private fun extractMacro(work: String, field: MacroField): String? {
+    /**
+     * The one unambiguous percentage on this nutrient's bounded row, or null when the row has
+     * no percentage or more than one. A percentage must directly follow its number; because
+     * [from]..[to] is only this nutrient's segment (ending at the next nutrient keyword), an
+     * unrelated percentage from another row can never be attached here.
+     */
+    private fun singleNrvPercent(work: String, from: Int, to: Int): String? {
+        var found: String? = null
+        for (number in NUMBER_REGEX.findAll(work, from)) {
+            if (number.range.first >= to) break
+            if (number.range.last >= to) break
+            val raw = number.value
+            if (raw.startsWith("-") || raw.length > MAX_NUMBER_LENGTH) continue
+            val end = number.range.last + 1
+            if (nextNonSpace(work, end, to) != '%') continue
+            val value = normalizeUnsignedDecimal(raw) ?: continue
+            if (found != null) return null
+            found = value
+        }
+        return found
+    }
+
+    private fun extractMacro(work: String, field: MacroField, captureNrv: Boolean): MacroRead? {
         val keywords = when (field) {
             MacroField.PROTEIN -> PROTEIN_KEYWORD_REGEX
             MacroField.CARBS -> CARBS_KEYWORD_REGEX
             MacroField.FAT -> FAT_KEYWORD_REGEX
         }
+        var nrvCandidate: String? = null
         for (match in keywords.findAll(work)) {
             val start = match.range.first
             val end = match.range.last + 1
@@ -718,6 +918,7 @@ object OcrParser {
             if (field == MacroField.FAT && isDisqualifiedFat(work, start, matched)) continue
             if (field == MacroField.PROTEIN && isProteinClaimOrIngredient(work, start, matched)) continue
             val segmentEnd = nextBoundary(work, end)
+            val nrv = if (captureNrv) singleNrvPercent(work, end, segmentEnd) else null
             for (number in NUMBER_REGEX.findAll(work, end)) {
                 if (number.range.first >= segmentEnd) break
                 val raw = number.value
@@ -733,10 +934,11 @@ object OcrParser {
                     gap.headerUnit == UnitKind.GRAM -> normalizeUnsignedDecimal(raw)
                     else -> null
                 }
-                if (value != null) return value
+                if (value != null) return MacroRead(value, nrv ?: nrvCandidate)
             }
+            if (nrvCandidate == null && nrv != null) nrvCandidate = nrv
         }
-        return null
+        return nrvCandidate?.let { MacroRead(null, it) }
     }
 
     /** "Saturated fat", "trans fat", "多不饱和脂肪" etc. are sub-rows, not the total fat row. */
@@ -764,7 +966,8 @@ object OcrParser {
         return false
     }
 
-    private fun extractEnergy(work: String): String? {
+    private fun extractEnergy(work: String, captureNrv: Boolean): EnergyRead? {
+        var nrvCandidate: String? = null
         for (match in ENERGY_KEYWORD_REGEX.findAll(work)) {
             val end = match.range.last + 1
             val segmentEnd = nextBoundary(work, end)
@@ -772,17 +975,21 @@ object OcrParser {
             if (first.range.first >= segmentEnd) continue
             val gap = parseGap(work.substring(end, first.range.first)) ?: continue
             val calorieWord = match.value == "calorie" || match.value == "calories"
+            val nrv = if (captureNrv) singleNrvPercent(work, end, segmentEnd) else null
             val result = energyFromSegment(work, first.range.first, segmentEnd, gap.headerUnit, calorieWord)
-            if (result != null) return result
+            if (result != null) return result.copy(nrvPercent = nrv ?: nrvCandidate)
+            if (nrvCandidate == null && nrv != null) nrvCandidate = nrv
         }
-        return null
+        return nrvCandidate?.let { EnergyRead(null, null, null, it) }
     }
 
     /** Sodium is printed in mg (never grams), so it is parsed separately from the macros. */
-    private fun extractSodium(work: String): String? {
+    private fun extractSodium(work: String, captureNrv: Boolean): SodiumRead? {
+        var nrvCandidate: String? = null
         for (match in SODIUM_KEYWORD_REGEX.findAll(work)) {
             val end = match.range.last + 1
             val segmentEnd = nextBoundary(work, end)
+            val nrv = if (captureNrv) singleNrvPercent(work, end, segmentEnd) else null
             for (number in NUMBER_REGEX.findAll(work, end)) {
                 if (number.range.first >= segmentEnd) break
                 val raw = number.value
@@ -794,11 +1001,13 @@ object OcrParser {
                     (unit == null && gap.headerUnit == UnitKind.MG &&
                         nextNonSpace(work, numberEnd, segmentEnd) != '%')
                 ) {
-                    return normalizeUnsignedDecimal(raw)
+                    val value = normalizeUnsignedDecimal(raw) ?: continue
+                    return SodiumRead(value, nrv ?: nrvCandidate)
                 }
             }
+            if (nrvCandidate == null && nrv != null) nrvCandidate = nrv
         }
-        return null
+        return nrvCandidate?.let { SodiumRead(null, it) }
     }
 
     /**
@@ -813,7 +1022,7 @@ object OcrParser {
         to: Int,
         headerUnit: UnitKind?,
         calorieWord: Boolean
-    ): String? {
+    ): EnergyRead? {
         val segment = work.substring(from, to)
         val candidates = ArrayList<EnergyCandidate>()
         var firstValue: String? = null
@@ -844,17 +1053,21 @@ object OcrParser {
             }
         }
 
+        var printedKcal: String? = null
+        var printedKj: String? = null
         for (candidate in candidates) {
-            if (candidate.kind == UnitKind.KCAL) return candidate.value
+            if (candidate.kind == UnitKind.KCAL && printedKcal == null) printedKcal = candidate.value
+            if (candidate.kind == UnitKind.KJ && printedKj == null) printedKj = candidate.value
         }
-        for (candidate in candidates) {
-            if (candidate.kind == UnitKind.KJ) return kjToKcal(candidate.value)
-        }
+        var canonicalKcal: String? = printedKcal
+        if (canonicalKcal == null && printedKj != null) canonicalKcal = kjToKcal(printedKj)
         if (calorieWord && headerUnit == null && firstValue != null && firstUnit == null &&
             firstNext != '%'
         ) {
-            return firstValue
+            canonicalKcal = firstValue
+            printedKcal = firstValue
         }
-        return null
+        if (canonicalKcal == null) return null
+        return EnergyRead(canonicalKcal, printedKcal, printedKj, null)
     }
 }

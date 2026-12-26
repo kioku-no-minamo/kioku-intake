@@ -36,7 +36,7 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-internal enum class Screen { TODAY, EDITOR, PLAN, FOODS, SETTINGS, SCAN, AI_IMPORT, BARCODE }
+internal enum class Screen { TODAY, EDITOR, PLAN, TRENDS, FOODS, TEMPLATES, SETTINGS, SCAN, AI_IMPORT, BARCODE }
 
 internal sealed class ScanStatus {
     data object Idle : ScanStatus()
@@ -75,6 +75,14 @@ class MainActivity : Activity() {
     internal var editorQuantity: String = "1"
 
     internal var aiImportSession: AiImportSession? = null
+    internal var trendRangeDays: Int = 7
+
+    // Meal-template draft survives picker/edit dialog rebuilds.
+    internal var templateEditorActive: Boolean = false
+    internal var templatePickingFood: Boolean = false
+    internal var templateEditingId: Long? = null
+    internal var templateNameDraft: String = ""
+    internal val templateItemsDraft: MutableList<MealTemplateItem> = mutableListOf()
 
     internal var scanImage: Bitmap? = null
     internal var scanStatus: ScanStatus = ScanStatus.Idle
@@ -264,7 +272,9 @@ class MainActivity : Activity() {
             Screen.TODAY -> buildTodayPage()
             Screen.EDITOR -> buildEditorPage()
             Screen.PLAN -> buildPlanPage()
+            Screen.TRENDS -> buildTrendsPage()
             Screen.FOODS -> buildFoodsPage()
+            Screen.TEMPLATES -> buildTemplatesPage()
             Screen.SETTINGS -> buildSettingsPage()
             Screen.SCAN -> buildScanPage()
             Screen.AI_IMPORT -> buildAiImportPage()
@@ -300,7 +310,7 @@ class MainActivity : Activity() {
     private fun updateChrome() {
         nav.removeAllViews()
         val showNav = screen != Screen.EDITOR && screen != Screen.SCAN &&
-            screen != Screen.AI_IMPORT && screen != Screen.BARCODE
+            screen != Screen.AI_IMPORT && screen != Screen.BARCODE && screen != Screen.TEMPLATES
         nav.visibility = if (showNav) View.VISIBLE else View.GONE
         nav.setBackgroundColor(c.surfaceContainer)
         nav.setPadding(0, 0, 0, navInset)
@@ -308,6 +318,7 @@ class MainActivity : Activity() {
             val items = listOf(
                 Triple(Screen.TODAY, R.drawable.ic_today, R.drawable.ic_today_fill),
                 Triple(Screen.PLAN, R.drawable.ic_plan, R.drawable.ic_plan_fill),
+                Triple(Screen.TRENDS, R.drawable.ic_trends, R.drawable.ic_trends_fill),
                 Triple(Screen.FOODS, R.drawable.ic_foods, R.drawable.ic_foods_fill),
                 Triple(Screen.SETTINGS, R.drawable.ic_settings, R.drawable.ic_settings_fill)
             )
@@ -317,6 +328,7 @@ class MainActivity : Activity() {
                     when (target) {
                         Screen.TODAY -> "tab_today"
                         Screen.PLAN -> "tab_plan"
+                        Screen.TRENDS -> "tab_trends"
                         Screen.FOODS -> "tab_foods"
                         else -> "tab_settings"
                     }
@@ -416,7 +428,7 @@ class MainActivity : Activity() {
         render(true)
     }
 
-    private fun defaultMealForNow(): Meal = when (LocalTime.now().hour) {
+    internal fun defaultMealForNow(): Meal = when (LocalTime.now().hour) {
         in 5..9 -> Meal.BREAKFAST
         in 10..14 -> Meal.LUNCH
         in 15..20 -> Meal.DINNER
@@ -844,6 +856,7 @@ class MainActivity : Activity() {
                     leaveBarcode()
                 }
             }
+            Screen.TEMPLATES -> leaveTemplates()
             else -> {
                 screen = Screen.TODAY
                 render(true)

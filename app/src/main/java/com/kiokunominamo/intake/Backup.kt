@@ -14,7 +14,9 @@ data class BackupPayload(
     val foods: List<Food> = emptyList(),
     val barcodes: List<FoodBarcode> = emptyList(),
     val units: List<FoodUnit> = emptyList(),
-    val entries: List<IntakeEntry> = emptyList()
+    val entries: List<IntakeEntry> = emptyList(),
+    val templates: List<MealTemplate> = emptyList(),
+    val bodyLogs: List<BodyLog> = emptyList()
 )
 
 internal sealed class BackupDecodeResult {
@@ -78,6 +80,21 @@ internal object BackupCodec {
             sb.append("\"unit_fat\":${num(e.unit.fatG)},\"unit_sodium\":${num(e.unit.sodiumMg)},")
             sb.append("\"created_at\":${e.createdAt}}")
         }
+        sb.append("],\"templates\":[")
+        payload.templates.forEachIndexed { i, tp ->
+            if (i > 0) sb.append(',')
+            sb.append("{\"id\":${tp.id},\"name\":${q(tp.name)},\"created_at\":${tp.createdAt},\"updated_at\":${tp.updatedAt},\"items\":[")
+            tp.items.forEachIndexed { j, item ->
+                if (j > 0) sb.append(',')
+                sb.append("{\"id\":${item.id},\"food_id\":${item.foodId},\"quantity\":${num(item.quantity)},\"sort_order\":${item.sortOrder}}")
+            }
+            sb.append("]}")
+        }
+        sb.append("],\"body_logs\":[")
+        payload.bodyLogs.forEachIndexed { i, log ->
+            if (i > 0) sb.append(',')
+            sb.append("{\"epoch_day\":${log.epochDay},\"weight_kg\":${log.weightKg?.let(::num) ?: "null"},\"water_ml\":${log.waterMl?.let(::num) ?: "null"}}")
+        }
         sb.append("]}")
         return sb.toString()
     }
@@ -97,6 +114,11 @@ internal object BackupCodec {
         (v as? AiJson.Obj)?.fields ?: bad()
 
     private fun arr(v: AiJson?): List<AiJson> = (v as? AiJson.Arr)?.items ?: bad()
+
+    private fun optArr(v: AiJson?): List<AiJson> = when (v) {
+        null, is AiJson.Null -> emptyList()
+        else -> arr(v)
+    }
 
     private fun str(v: AiJson?): String = (v as? AiJson.Str)?.value ?: bad()
 
@@ -249,6 +271,45 @@ internal object BackupCodec {
                 createdAt = long(e["created_at"])
             )
         }
+        val templates = optArr(root["templates"]).map { rawTemplate ->
+            val t = obj(rawTemplate)
+            val id = long(t["id"]).also { if (it <= 0) bad() }
+            val name = str(t["name"]).trim()
+            if (name.isEmpty() || name.length > IntakeRules.TEMPLATE_NAME_MAX) bad()
+            val items = arr(t["items"]).mapIndexed { index, rawItem ->
+                val ri = obj(rawItem)
+                val foodId = long(ri["food_id"])
+                val quantity = num(ri["quantity"])
+                if (foodId !in foodIds || quantity < IntakeRules.QUANTITY_MIN ||
+                    quantity > IntakeRules.QUANTITY_MAX
+                ) bad()
+                MealTemplateItem(
+                    id = long(ri["id"]).also { v -> if (v < 0) bad() },
+                    templateId = id,
+                    foodId = foodId,
+                    quantity = quantity,
+                    sortOrder = optLong(ri["sort_order"])?.toInt() ?: index
+                )
+            }
+            if (items.isEmpty()) bad()
+            MealTemplate(
+                id = id,
+                name = name,
+                items = items,
+                createdAt = long(t["created_at"]),
+                updatedAt = long(t["updated_at"])
+            )
+        }
+        val bodyLogs = optArr(root["body_logs"]).map { rawLog ->
+            val l = obj(rawLog)
+            val weight = optNum(l["weight_kg"])?.also {
+                if (it < IntakeRules.BODY_WEIGHT_MIN || it > IntakeRules.BODY_WEIGHT_MAX) bad()
+            }
+            val water = optNum(l["water_ml"])?.also {
+                if (it < IntakeRules.BODY_WATER_MIN || it > IntakeRules.BODY_WATER_MAX) bad()
+            }
+            BodyLog(epochDay = long(l["epoch_day"]), weightKg = weight, waterMl = water)
+        }
         return BackupPayload(
             schemaVersion = SCHEMA_VERSION,
             exportedAt = optStr(root["exported_at"]).orEmpty(),
@@ -257,7 +318,9 @@ internal object BackupCodec {
             foods = foods,
             barcodes = barcodes,
             units = units,
-            entries = entries
+            entries = entries,
+            templates = templates,
+            bodyLogs = bodyLogs
         )
     }
 

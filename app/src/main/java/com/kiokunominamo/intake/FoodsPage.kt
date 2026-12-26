@@ -94,11 +94,25 @@ internal fun MainActivity.buildFoodsPage(): View {
         }
     )
     col.addView(hero, margin(bottom = Space.l))
+    val foodActions = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    foodActions.addView(
+        m3Button(
+            L.t("new_custom_food"), ButtonStyle.TONAL, c, R.drawable.ic_add, fillWidth = true
+        ) { openCustomFoodDialog() },
+        LinearLayout.LayoutParams(0, WRAP, 1f)
+    )
+    foodActions.addView(
+        m3Button(
+            L.t("templates_entry_action"), ButtonStyle.TONAL, c, R.drawable.ic_template, fillWidth = true
+        ) { openTemplates() },
+        LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(Space.s) }
+    )
     col.addView(
-        m3Button(L.t("new_custom_food"), ButtonStyle.TONAL, c, R.drawable.ic_add) {
-            openCustomFoodDialog()
-        },
-        LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
+        foodActions,
+        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(Space.sectionGap) }
     )
 
     // -------- Custom foods (editable) --------

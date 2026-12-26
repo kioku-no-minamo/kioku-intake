@@ -104,6 +104,12 @@ ICONS: dict[str, Icon] = {
     # Local backup / export helpers.
     "ic_download": Icon("Backup", ("download", "file_download")),
     "ic_upload": Icon("Backup", ("upload", "file_upload")),
+    # Trends + body records + meal templates.
+    "ic_trends": Icon("Trends", ("monitoring", "show_chart", "insights")),
+    "ic_trends_fill": Icon("Trends", ("monitoring", "show_chart", "insights"), filled=True),
+    "ic_weight": Icon("Trends", ("monitor_weight", "scale")),
+    "ic_water": Icon("Trends", ("water_drop", "water_full")),
+    "ic_template": Icon("Trends", ("bookmarks", "bookmark", "restaurant_menu")),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
