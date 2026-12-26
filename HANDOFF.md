@@ -45,7 +45,7 @@ python tools\fetch_material_icons.py --check
 
 ## 已交付产物
 
-- **v0.7.1**：`KiokuIntake-0.7.1.apk`，**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；v2/v3通过，零权限；shared29/domain91/OCR386/i18n252/M3E27/icons37/资产通过。Home打磨：快捷按钮铺满+TONAL等权、photo_library图标、固定一位小数、钠2,000mg参考上限/bar/注记、空餐次单行+直达餐次+、最终35g前置。模拟器用Oats×0.35场景实测并截图`v071_home.png`、`v071_home_meals.png`；**已部署实体PLZ110（versionCode9，install -r保留数据，Home实机确认；设备当前0 entries）**。
+- **v0.7.1**：`KiokuIntake-0.7.1.apk`，**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；v2/v3通过，零权限；shared29/domain91/OCR386/i18n252/M3E27/icons37/资产通过。Home打磨：快捷按钮铺满+TONAL等权、photo_library图标、固定一位小数、钠2,000mg参考上限/bar/注记、空餐次单行+直达餐次+、最终35g前置。模拟器用Oats×0.35场景实测并截图`v071_home.png`、`v071_home_meals.png`；**已部署实体PLZ110（versionCode9，install -r保留数据；今天0 entries、回12/25仍有134kcal，实机显示3.9/21.4/2.8与钠2.8/2,000mg，见`v071_plz110_prevday.png`）**。
 - **v0.7.0**：`KiokuIntake-0.7.0.apk`，51,413,939 bytes，SHA-256 `CA37A56256B6BBE6F226BE8759DF87202DD213270733C3F42825CD73E007954E`；shared29/domain86/OCR386/i18n249/M3E27；新增离线AI摄入导入；模拟器Prompt/clipboard/SAF/share/补全/事务导入验证；曾部署实体PLZ110 v8，已被v0.7.1取代。
 - **v0.6.1**：`KiokuIntake-0.6.1.apk`，51,368,883 bytes，SHA-256 `DF641EA88A1F5A8627F42767B4C2A06BFE2EDC20D0E32CCA168A9EF2617AF5DB`；shared29/domain55/OCR386/i18n175/M3E25；修复结果页动作区与竖排钠框缺失；曾部署实体PLZ110 v7，已被v0.7.0取代。
 - **v0.6.0**：`KiokuIntake-0.6.0.apk`，51,368,883 bytes，SHA-256 `B7022BA2DD2A248EFDFF490B8864E4D918AF1326831DEFF3178F2DA43972E836`；shared29/domain55/OCR380/i18n175；模拟器v0.5→v0.6迁移与R005钠160验证；曾部署实体PLZ110 v6，已被v0.6.1取代。

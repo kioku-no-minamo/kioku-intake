@@ -19,7 +19,7 @@
 - **空餐次/直达**：Breakfast、Lunch、Snack均为单行：餐次图标+标题+`No entries`+右侧`+`；Dinner卡头也有`+`。实际点击`Add Lunch intake`，编辑器顶部New intake里`Lunch`的selected=true，其余false；返回不改数据。截图`v071_home_meals.png`、`v071_editor_from_lunch.xml`。
 - **最终克重**：Dinner的Oats行显示`35 g`（onSurface medium）后跟次要`· ×0.35`，右侧134 kcal；不再是以`×0.35 · 100 g`开头。AI草稿卡也显示`35 g · ×0.35`。原始`×0.35`信息未丢失；当无法解析g/ml时回退原文。截图与`v071_ai_preview.xml`。
 - AndroidRuntime/SQLite无崩溃；`v071_home.xml`可核对数值与控件边界。测试后系统恢复由用户设备自行决定，模拟器仅本机验证。
-- **实体PLZ110**：安装前无线adb掉线，重连`192.168.1.1:9999`后`install -r KiokuIntake-0.7.1.apk`成功（versionCode8/0.7.0→**9/0.7.1**，lastUpdateTime 2026-12-26 09:46:17，保留数据）。启动后主Activity恢复，实机0 entries（安装前后设备数据为空）；截图`shots/v071_plz110_home.png`核对快捷按钮与卡片齐边、均为TONAL、photo_library图标、`0.0 / 100.0 g`等固定一位读法、Sodium `0.0 / 2,000 mg`+Upper limit+参考说明。设备空数据，未在真机创建记录；134kcal单餐场景在模拟器实测。
+- **实体PLZ110**：安装前无线adb掉线，重连`192.168.1.1:9999`后`install -r KiokuIntake-0.7.1.apk`成功（versionCode8/0.7.0→**9/0.7.1**，lastUpdateTime 2026-12-26 09:46:17，保留数据）。启动为12月26日今天0 entries；点前一日回12月25日仍保留用户原 **134 kcal / 1 entry**，实机直接显示`3.9 / 100.0 g`、`21.4 / 250.0 g`、`2.8 / 65.0 g`、`Sodium Upper limit 2.8 / 2,000 mg`与参考上限说明，快捷按钮与卡片齐边/均TONAL/photo_library图标亦在真机确认。截图`v071_plz110_home.png`（今天0 entries）、`v071_plz110_prevday.png`（保留下来的134kcal数据）。未在真机新增/编辑记录。
 
 ## v0.7.0 · 离线 AI 摄入导入
 

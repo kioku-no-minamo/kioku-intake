@@ -24,7 +24,7 @@
 - 最终`KiokuIntake-0.7.1.apk`：**51,413,939 bytes**，SHA-256 `3A8E8BA1C0C80E7A9F0E0A84080B2E388AD99DF521B766A11F1DA907DA34E336`；versionCode9 / versionName0.7.1；v2/v3签名通过，`aapt2 dump permissions`仍仅package行（零权限、无INTERNET）。
 - 测试：shared29、domain **91 passed**（55 + AI31 + 本轮5：固定小数/四组份量解析/无单位与mg/kg排除/钠参考与progress）、OCR386、i18n **252/252**、M3E27/40 Rounded/zero permissions、icons37、资产校验与`git diff --check`通过。
 - Android17模拟器：从空数据经AI分享载入并导入单条，验证Home深浅色（本轮最终截图深色）、快捷按钮铺满、无FILLED抢焦、photo_library图标、小数一致、钠参考行/进度/说明、空餐次单行、Dinner行最终35g前置、Lunch `+`直达预选；无崩溃。完整记录见[VERIFICATION.md](VERIFICATION.md)。
-- 已`adb -s 192.168.1.1:9999 install -r`部署实体PLZ110（重连无线adb后Success；versionCode8→9，保留数据），启动确认Home新布局、固定`0.0`精度、钠参考与齐边TONAL按钮；截图`shots/v071_plz110_home.png`。
+- 已`adb -s 192.168.1.1:9999 install -r`部署实体PLZ110（重连无线adb后Success；versionCode8→9，保留数据）。今天0 entries；切回12月25日仍保留原134kcal单餐，实机显示3.9/100.0、21.4/250.0、2.8/65.0、钠2.8/2,000mg与参考说明，以及齐边TONAL按钮/photo_library图标；截图`v071_plz110_home.png`、`v071_plz110_prevday.png`。
 
 ## v0.7.0 · 2026-12-25
 
