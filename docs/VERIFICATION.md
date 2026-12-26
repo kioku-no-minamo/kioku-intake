@@ -15,7 +15,7 @@
 
 - Foods→「Meal templates」→空列表hero「Templates: 0」→New template→命名`OatBreakfast`→Add ingredient选Rolled oats（默认40g×1）→再选Milk（250ml×1）；模板合计显示`307 kcal · Protein 13 g · Carbs 38 g · Fat 11.3 g · Sodium 110 mg (total)`；列表卡显示两原料最终量、整份/展开/编辑入口（`v090_templates_after_restore.png`）。
 - 整份记一条：选Breakfast确认→Home 134→441kcal；再展开为原料→Home 441→748kcal；滚动列表见`OatBreakfast 307 kcal`一行、`Rolled oats 40 g`与`Milk 250 ml`各一行（`v090_home_template_entries.png`）。
-- 模板编辑/删除与食物选择器已编译并通过UI路径（新增、编辑名称、添加、移除、保存）；未在实机逐一验证非法份量错误提示，但纯测试`validateTemplate`覆盖空名/超长/空原料/0.001份拒绝。
+- 实机走通新建名称、经可搜索食物选择器添加2种原料、保存模板、整份/展开录入；编辑已有模板、调整原料份量、移除原料与删除模板的UI入口已编译并接入，但未在模拟器逐项点击验收；`validateTemplate`纯测试覆盖空名/超长/空原料/0.001份拒绝，`saveTemplate`/`deleteTemplate`走Store事务路径（经JSON导入后模板仍在验证）。
 - 模板合计按当前食物营养实时计算；已写入历史为快照，编辑/删除模板不回写（代码语义+已有快照流程）；未做修改模板后的历史对照实机步骤。
 
 ### Canvas 趋势 + 体重/饮水（Android17模拟器实测）
